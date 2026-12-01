@@ -111,6 +111,9 @@ var _known: Array[bool] = []
 var _cell_feint: Array[bool] = []
 var _go: float = -1.0
 var _text_t: float = 0.0
+## Segundos desde que apareció "MEMORIZA" (-1 = aún no: sale con el primer round_show).
+var _memo_t: float = -1.0
+const MEMO_FADE: float = 0.2
 ## Llenado de la casilla actual (lo manda DuelUI con el mismo valor que la carga del sector).
 var _fill_on: bool = false
 var _fill: float = 0.0
@@ -252,6 +255,7 @@ func round_start(kinds: Array) -> void:
 	_dark = true
 	_memo = true
 	_memo_cur = -1
+	_memo_t = -1.0
 	_go = -1.0
 	_text_t = 0.0
 	_clear_fill()
@@ -284,6 +288,8 @@ func round_show(index: int, kind: StringName, side: int, feint: bool) -> void:
 	_known[index] = has_arrow
 	_cell_feint[index] = feint and has_arrow
 	_memo_cur = index
+	if _memo_t < 0.0:
+		_memo_t = 0.0
 	_pop = 1.0
 	_wake()
 	queue_redraw()
@@ -488,7 +494,7 @@ func round_done_count() -> int:
 func label_text() -> String:
 	if not _kinds.is_empty():
 		if _memo and _live:
-			return "MEMORIZA"
+			return "MEMORIZA" if _memo_t >= 0.0 else ""
 		return "¡AHORA!" if _go > 0.0 else ""
 	return combo_text()
 
@@ -618,6 +624,8 @@ func _process(_delta: float) -> void:
 	_bounce = maxf(_bounce - dt / BOUNCE_TIME, 0.0)
 	_pop = maxf(_pop - dt / POP_TIME, 0.0)
 	_text_t += dt
+	if _memo_t >= 0.0:
+		_memo_t += dt
 	if _go >= 0.0:
 		_go -= dt
 		if _go < 0.0:
@@ -699,6 +707,10 @@ func _draw() -> void:
 		out.a = _alpha
 		var col: Color = TEXT_CREAM if (not _kinds.is_empty() and not go) else COLOR_GOLD
 		col.a = _alpha
+		if _memo and not go:
+			var fade: float = clampf(_memo_t / MEMO_FADE, 0.0, 1.0)
+			out.a *= fade
+			col.a *= fade
 		draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 10 if not go else 14, out)
 		draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	draw_set_transform_matrix(Transform2D.IDENTITY)

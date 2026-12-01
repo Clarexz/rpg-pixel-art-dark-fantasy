@@ -84,6 +84,8 @@ func _run() -> void:
 	await _check_telegraph(ui)
 	await _check_round(ui, host)
 	await _check_round_show(ui, host)
+	var tb: GDScript = load("res://ui/combat/turn_banner.gd")
+	_check(absf(tb.total_time(&"rival") - 0.6) < 0.001 and absf(tb.total_time(&"player") - 0.75) < 0.001, "TurnBanner.total_time")
 	await _check_multiplier(ui, host)
 	await _check_banners(host)
 	await _check_end_screen(host)
@@ -1010,7 +1012,7 @@ func _check_round(ui: DuelUI, host: Control) -> void:
 		_check(tv.cell_count() == 5 and tv.current_index() == -1, "%s: la fila debería tener 5 casillas sin actual (%d)" % [tag, tv.cell_count()])
 		for i: int in 5:
 			_check(tv.cell_kind(i) == kinds[i], "%s: casilla %d es %s" % [tag, i, tv.cell_kind(i)])
-		_check(tv.label_text() == "MEMORIZA" and tv.combo_text().is_empty(), "%s: texto de la ronda %s" % [tag, tv.label_text()])
+		_check(tv.label_text().is_empty() and tv.combo_text().is_empty(), "%s: texto de la ronda %s" % [tag, tv.label_text()])
 		_check_round_layout(ui, arc, tag)
 		# El orden inverso (round_start antes de show_grid) da el mismo layout.
 		ui.show_grid(DuelUI.Rows.BOTH, false, false)
@@ -1135,7 +1137,7 @@ func _check_round_show(ui: DuelUI, host: Control) -> void:
 		await _wait(0.3)
 		# round_start: todo oscuro, sin flechas, con el tipo a la vista y sin "RONDA".
 		_check(tv.cell_count() == 5 and tv.is_dark() and tv.is_memorizing(), "%s: round_start no dejó la fila oscura" % tag)
-		_check(tv.label_text() == "MEMORIZA" and not tv.label_text().contains("RONDA"), "%s: texto %s" % [tag, tv.label_text()])
+		_check(tv.label_text().is_empty(), "%s: tras round_start no debería haber MEMORIZA (%s)" % [tag, tv.label_text()])
 		for i: int in 5:
 			_check(tv.cell_kind(i) == kinds[i], "%s: casilla %d es %s" % [tag, i, tv.cell_kind(i)])
 			_check(not tv.cell_has_arrow(i) and not tv.cell_lit(i), "%s: la casilla %d no debería mostrar flecha ni brillo" % [tag, i])
@@ -1143,6 +1145,7 @@ func _check_round_show(ui: DuelUI, host: Control) -> void:
 		# Muestra casilla por casilla.
 		ui.round_show(0, &"strike", 2, false, 0.8)
 		_check(tv.show_index() == 0 and tv.cell_lit(0) and tv.cell_has_arrow(0) and tv.cell_side(0) == 2, "%s: round_show(0) no marcó la casilla" % tag)
+		_check(tv.label_text() == "MEMORIZA" and not tv.label_text().contains("RONDA"), "%s: tras round_show falta MEMORIZA (%s)" % [tag, tv.label_text()])
 		_check(not tv.cell_has_arrow(1) and not tv.cell_lit(1), "%s: la casilla 1 no debería mostrarse aún" % tag)
 		ui.round_show(1, &"opening", 0, true, 0.8)
 		_check(tv.show_index() == 1 and tv.cell_lit(1) and not tv.cell_lit(0), "%s: la casilla 0 debería oscurecerse al mostrar la 1" % tag)

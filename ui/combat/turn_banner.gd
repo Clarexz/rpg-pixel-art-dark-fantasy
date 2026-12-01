@@ -18,6 +18,12 @@ const SUB_SIZE: int = 24
 const PLAYER_TIMES: Array[float] = [0.15, 0.4, 0.2]
 const RIVAL_TIMES: Array[float] = [0.12, 0.25, 0.23]
 
+## Duración total de la franja (entra + se queda + sale) según `kind`.
+static func total_time(kind: StringName) -> float:
+	var t: Array[float] = PLAYER_TIMES if kind == &"player" else RIVAL_TIMES
+	return t[0] + t[1] + t[2]
+
+
 var _kind: StringName = &""
 var _text: String = ""
 var _sub: String = ""
