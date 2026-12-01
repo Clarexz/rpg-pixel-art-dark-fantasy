@@ -5,19 +5,13 @@ extends Control
 ## disponible, apagado = gastado). Dibujado por código, a pantalla completa y
 ## por debajo del ArcMenu (que comparte pivote y geometría).
 ##
-## Dos modos (propiedad `compact`):
-## - Completo: pivote = el del arco (esquina de la mano). Base de piedra grande
-##   detrás del arco; PV y PA/PM caen justo en los bordes de los anillos.
-## - Compacto: cuando la cuadrícula/hechizos/items ocupan la esquina de la
-##   mano, el HUD pasa a un cuarto de disco de 214 px en la esquina contraria,
-##   abierto hacia el centro. No llega a la cuadrícula (empieza en x≈224).
+## Pivote = el del arco (esquina de la mano). Base de piedra grande detrás del
+## arco; PV y PA/PM caen justo en los bordes de los anillos.
 ## Ángulos como en ArcMenu (diestro: 180 = izquierda, 270 = arriba; zurdo espeja).
 
 const BOTTOM_MARGIN: float = 24.0
 ## Radio de la base cuando está la franja de Terminar turno.
 const STRIP_R: float = 506.0
-## Radio del cuarto de disco del modo compacto.
-const COMPACT_R: float = 214.0
 ## Centro del número de PV respecto al pivote (diestro; zurdo espeja x).
 const NUM_OFFSET: Vector2 = Vector2(-146.0, -34.0)
 const STEP_DEG: float = 3.0
@@ -31,9 +25,8 @@ const COLOR_STONE: Color = Color8(22, 17, 28, 230)
 
 const HP_FLASH_TIME: float = 0.35
 const PIP_ANIM_TIME: float = 0.3
-const MODE_FADE_TIME: float = 0.15
 
-## Rangos de ángulo (iguales en los dos modos): PA junto al suelo, PM hacia arriba.
+## Rangos de ángulo: PA junto al suelo, PM hacia arriba.
 const PA_A: Vector2 = Vector2(182.0, 223.0)
 const PM_A: Vector2 = Vector2(227.0, 268.0)
 const HP_A: Vector2 = Vector2(182.0, 268.0)
@@ -41,13 +34,6 @@ const HP_A: Vector2 = Vector2(182.0, 268.0)
 var left_handed: bool = false:
 	set(value):
 		left_handed = value
-		queue_redraw()
-var compact: bool = false:
-	set(value):
-		if value == compact:
-			return
-		compact = value
-		_fade_in()
 		queue_redraw()
 
 ## Franja exterior (Terminar turno) visible: la base de piedra llega hasta r 506.
@@ -70,7 +56,6 @@ var _hp_flash: float = 0.0
 ## +1 = se acaba de recuperar, -1 = se acaba de gastar.
 var _pip_t: Dictionary = {&"pa": [], &"pm": []}
 var _pip_dir: Dictionary = {&"pa": [], &"pm": []}
-var _tween: Tween
 
 
 func _init() -> void:
@@ -89,39 +74,30 @@ func _scale() -> float:
 	return ArcMenu.scale_for(size.x)
 
 
-## El modo compacto va en la esquina contraria, y todo se espeja con ella.
-func _mirrored() -> bool:
-	return left_handed != compact
-
-
-## Pivote local del modo actual. En modo completo coincide con ArcMenu.pivot().
+## Pivote local; coincide con ArcMenu.pivot().
 func pivot() -> Vector2:
-	return Vector2(0.0 if _mirrored() else size.x, size.y - BOTTOM_MARGIN)
+	return Vector2(0.0 if left_handed else size.x, size.y - BOTTOM_MARGIN)
 
 
 ## Radio exterior de la base (para las pruebas): lo que ocupa el HUD desde su pivote.
 func dial_radius() -> float:
-	return (COMPACT_R if compact else _full_r()) * _scale()
+	return _full_r() * _scale()
 
 
-## Radio exterior de la base en modo completo (sin escalar).
+## Radio exterior de la base (sin escalar).
 func _full_r() -> float:
 	return STRIP_R if strip else 462.0
 
 
-## Geometría del modo actual (radios sin escalar).
+## Geometría (radios sin escalar).
 func _geo() -> Dictionary:
-	if compact:
-		return {"base": Vector2(0.0, COMPACT_R), "base_a": Vector2(180.0, 270.0),
-				"hp": Vector2(150.0, 170.0), "seg": Vector2(112.0, 132.0),
-				"num_r": 62.0, "num_a": 225.0, "num_size": 32}
 	return {"base": Vector2(170.0, _full_r()), "base_a": Vector2(179.0, 271.0),
 			"hp": Vector2(184.0, 208.0), "seg": Vector2(344.0, 366.0),
-			"num_r": 154.0, "num_a": 186.0, "num_size": 28}
+			"num_size": 28}
 
 
 func _pt(r: float, deg: float) -> Vector2:
-	return ArcMenu.polar(pivot(), r, deg, _mirrored())
+	return ArcMenu.polar(pivot(), r, deg, left_handed)
 
 
 ## Sector anular (o de disco si r0 <= 0), r en px reales.
@@ -230,16 +206,6 @@ func _wake() -> void:
 		set_process(true)
 
 
-func _fade_in() -> void:
-	if _tween:
-		_tween.kill()
-	if not is_inside_tree():
-		return
-	self_modulate.a = 0.0
-	_tween = create_tween()
-	_tween.tween_property(self, "self_modulate:a", 1.0, MODE_FADE_TIME)
-
-
 func _process(delta: float) -> void:
 	var busy: bool = false
 	if _hp_flash > 0.0:
@@ -292,9 +258,8 @@ func _outline(pts: PackedVector2Array, color: Color, w: float) -> void:
 	draw_polyline(o, color, w, true)
 
 
-## Rectángulo (local) del número de PV, recto (sin girar). Completo: entre el
-## botón central (r 118) y la barra de PV (r 184), cerca de la base (siempre en
-## el mismo sitio, también con el menú). Compacto: centrado en el cuarto de disco.
+## Rectángulo (local) del número de PV, recto (sin girar): entre el botón
+## central (r 118) y la barra de PV (r 184), cerca de la base.
 func number_rect() -> Rect2:
 	var g: Dictionary = _geo()
 	var k: float = _scale()
@@ -302,11 +267,7 @@ func number_rect() -> Rect2:
 	var font: Font = CombatStyle.title_font()
 	var w: float = font.get_string_size(str(_hp), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var h: float = font.get_height(fs)
-	if compact:
-		var c: Vector2 = _pt(float(g.num_r) * k, g.num_a)
-		return Rect2(c - Vector2(w, h) * 0.5, Vector2(w, h))
-	# Entre el botón central (r 118) y la barra de PV (r 184), cerca de la base.
-	var c: Vector2 = pivot() + Vector2(NUM_OFFSET.x * k * (-1.0 if _mirrored() else 1.0), NUM_OFFSET.y * k)
+	var c: Vector2 = pivot() + Vector2(NUM_OFFSET.x * k * (-1.0 if left_handed else 1.0), NUM_OFFSET.y * k)
 	return Rect2(c - Vector2(w, h) * 0.5, Vector2(w, h))
 
 

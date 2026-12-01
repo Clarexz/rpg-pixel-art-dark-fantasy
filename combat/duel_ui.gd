@@ -8,28 +8,20 @@ extends Control
 ##   │  ( "La última…" ) │  globo con lo que dice el rival
 ##   │   (!)   ◯→        │  centro: el rival y la flecha + aro de su ataque
 ##   │                   │
-##   │        [Volver][Fin]│
-##   │ PV 100 [Bloq][Bloq][Bloq]│  la cuadrícula 2x3 (o el arco) pegada a la
-##   │ ●●●●  [Atac][Atac][Atac]│  orilla de tu mano; tus PV/PA/PM en la esquina libre
+##   │      ᚠ ᚢ ᚦ  (canción)│  fila de runas (solo al tocar una canción)
+##   │              ◜◜◜◜ │  el arco de tu mano (menú, ataque, hechizos...)
+##   │ PV/PA/PM  ◜◜◜◜◜◜ │  con tus PV/PA/PM integrados en su base
 ##   └───────────────────┘
 ##
 ## No conoce las reglas: muestra lo que Duel le pide y avisa con `event`
 ## qué tocaste ("signal up"). Los botones se crean por código, como un
-## componente que hace `items.map(...)`.
+## componente que hace `items.map(...)`. Todo lo que eliges va en el arco.
 
 signal event(kind: StringName, value: int)
 
 ## Qué fila(s) de la cuadrícula se pueden tocar.
 enum Rows { NONE, TOP, BOTTOM, BOTH }
 
-const CELL_TEXT: Array[String] = [
-	"Bloquear\n< Izq", "Bloquear\nCentro", "Bloquear\nDer >",
-	"Atacar\n< Izq", "Atacar\nCentro", "Atacar\nDer >",
-]
-const COLOR_GUARD: Color = CombatStyle.GUARD
-const COLOR_ATTACK: Color = CombatStyle.ATTACK
-const COLOR_NEUTRAL: Color = CombatStyle.NEUTRAL
-const COLOR_MENU: Color = CombatStyle.ITEMS
 ## Menú del turno en arco alrededor de la base del pulgar (ver ArcMenu).
 ## Ángulos en grados desde el pivote (mano derecha): 180 = izquierda, 270 = arriba.
 ## Anillo 0 (interior) = lo más usado; anillo 1 (exterior) = lo menos usado.
@@ -39,20 +31,21 @@ const ARC: Array[Dictionary] = [
 	{"text": "ITEMS", "color": CombatStyle.ITEMS, "ring": 1, "a0": 182.0, "a1": 223.0},
 	{"text": "HUIR", "color": CombatStyle.FLEE, "ring": 1, "a0": 227.0, "a1": 268.0},
 ]
-## Cuadrícula en arco (atacar/bloquear): rangos de cada dirección, de la
+## Hechizos e items: rangos de 1 o 2 entradas por anillo (interior primero)
+## y de 3 por anillo cuando son 5 o 6.
+const LIST_SPANS_2: Array[Vector2] = [Vector2(182.0, 223.0), Vector2(227.0, 268.0)]
+const LIST_SPAN_1: Vector2 = Vector2(182.0, 268.0)
+## Cuadrícula en arco (atacar/bloquear/canción): rangos de cada dirección, de la
 ## orilla (abajo) hacia arriba en diestro: izq, centro, der.
 const GRID_SPANS: Array[Vector2] = [Vector2(182.0, 208.0), Vector2(210.0, 238.0), Vector2(240.0, 268.0)]
 const GRID_DIRS: Array[StringName] = [&"izq", &"centro", &"der"]
 const BACK_SPAN: Vector2 = Vector2(180.0, 270.0)
 const END_SPAN: Vector2 = Vector2(182.0, 268.0)
-## Margen en la orilla de la mano de los botones de la cuadrícula.
-const HAND_MARGIN: float = 16.0
-const CLUSTER_W: float = 480.0
-const CELL_H: float = 124.0
-const GAP: float = 10.0
-## Después de cambiar los botones, ignorar toques un instante: si no, el
-## mismo pulgar que tocó "Hechizos" "toca" el botón nuevo que aparece debajo.
+## Después de cambiar el arco, ignorar toques un instante: si no, el mismo
+## pulgar que tocó "Hechizos" "toca" el sector nuevo que aparece debajo.
 const SWAP_LOCK_MS: int = 150
+const SONG_H: float = 70.0
+const SONG_GAP: float = 6.0
 ## Habla del rival: `Nombre: "texto"`. Cualquier otra línea es narración.
 const _SPEECH_RE: String = "^[^:\\n]+:\\s*[\"“«](.*)[\"”»]$"
 const PROMPT_W: float = 440.0
@@ -70,19 +63,14 @@ var _bubble: SpeechBubble
 var _prompt: Label
 var _hud: PlayerHud
 var _song: SongDisplay
-var _util_row: HBoxContainer
-var _back_button: Button
-var _end_button: Button
-var _cluster_row: HBoxContainer
-var _cluster: GridContainer
 var _arc: ArcMenu
 var _telegraph: TelegraphView
 var _flash: ColorRect
 var _banner: Label
-var _buttons: Dictionary = {}  # "kind:value" -> Button
 var _lock_until: int = 0
-## Cuadrícula en arco: qué evento emite cada entrada de _arc ([kind, value]).
+## Qué evento emite cada entrada de _arc ([kind, value]); vacío = menú principal.
 var _grid_arc: bool = false
+var _g_neutral: bool = false
 var _arc_map: Array[Array] = []
 var _g_rows: Rows = Rows.NONE
 var _g_back: bool = false
@@ -109,7 +97,7 @@ func set_stats(hp: int, max_hp: int, pa: int, max_pa: int, pm: int, max_pm: int)
 	_hud.set_stats(hp, max_hp, pa, max_pa, pm, max_pm)
 
 
-## Para las pruebas: el HUD del jugador (integrado al arco; compacto en la esquina contraria).
+## Para las pruebas: el HUD del jugador (integrado al arco).
 func player_hud() -> PlayerHud:
 	return _hud
 
@@ -177,8 +165,7 @@ func prompt_label() -> Label:
 ## (esquina inferior de tu mano). Los 2 más usados van en el anillo interior.
 ## flee_hint = qué tan fácil es huir según tu piedra ("fácil", "difícil"...).
 func show_menu(flee_hint: String = "") -> void:
-	_set_util(false, false)
-	_fill(3, [], false)
+	_reset_arc()
 	var entries: Array[Dictionary] = []
 	for i: int in ARC.size():
 		var e: Dictionary = ARC[i].duplicate()
@@ -202,31 +189,29 @@ func arc_menu() -> ArcMenu:
 	return _arc
 
 
-## La cuadrícula de 6 celdas. Atacar/Bloquear van en el arco (neutral = false);
-## con neutral = true (canciones) sigue la cuadrícula 2x3 de botones.
+## La cuadrícula de 6 celdas en el arco. Atacar/Bloquear con colores y flechas;
+## con neutral = true (canciones) son 6 runas sobre piedra.
 func show_grid(rows: Rows, back: bool, end: bool, neutral: bool = false) -> void:
-	if not neutral:
-		_show_grid_arc(rows, back, end)
-		return
-	_set_util(back, end)
-	var defs: Array[Dictionary] = []
-	for cell: int in 6:
-		defs.append(_def(CELL_TEXT[cell], &"cell", cell, COLOR_NEUTRAL))
-	_fill(3, defs)
-	set_rows(rows)
+	_reset_arc()
+	_grid_arc = true
+	_g_neutral = neutral
+	_g_rows = rows
+	_g_back = back
+	_g_end = end
+	_hud.strip = end
+	_build_grid_arc(true)
+	_arc.show()
+	_layout_prompt()
 
 
 func set_rows(rows: Rows) -> void:
 	_g_rows = rows
+	if not _grid_arc:
+		return
 	for cell: int in 6:
-		var on: bool = _row_on(rows, cell)
-		var b: Button = _buttons.get("cell:%d" % cell)
-		if b:
-			b.disabled = not on
-		if _grid_arc:
-			var idx: int = _arc_map.find([&"cell", cell])
-			if idx >= 0:
-				_arc.set_entry_disabled(idx, not on)
+		var idx: int = _arc_map.find([&"cell", cell])
+		if idx >= 0:
+			_arc.set_entry_disabled(idx, not _row_on(rows, cell))
 
 
 func _row_on(rows: Rows, cell: int) -> bool:
@@ -234,18 +219,16 @@ func _row_on(rows: Rows, cell: int) -> bool:
 	return rows == Rows.BOTH or (rows == Rows.TOP and top) or (rows == Rows.BOTTOM and not top)
 
 
-func _show_grid_arc(rows: Rows, back: bool, end: bool) -> void:
-	_set_util(false, false)
-	_fill(3, [], false)
-	_grid_arc = true
-	_g_rows = rows
-	_g_back = back
-	_g_end = end
-	_hud.strip = end
+## Deja el arco listo para un menú nuevo: sin canción, sin franja, sin toques
+## viejos (el mismo pulgar no "toca" el sector nuevo que aparece debajo).
+func _reset_arc() -> void:
+	_grid_arc = false
+	_g_neutral = false
+	_arc_map.clear()
+	_hud.strip = false
+	_song.hide()
+	_lock_until = Time.get_ticks_msec() + SWAP_LOCK_MS
 	_arc.left_handed = left_handed
-	_build_grid_arc(true)
-	_arc.show()
-	_layout_prompt()
 
 
 func _build_grid_arc(animate: bool) -> void:
@@ -256,9 +239,16 @@ func _build_grid_arc(animate: bool) -> void:
 		for d: int in 3:
 			var span: Vector2 = GRID_SPANS[2 - d if left_handed else d]
 			var cell: int = d + (3 if ring == 0 else 0)
-			entries.append({"text": "", "color": CombatStyle.MELEE if ring == 0 else CombatStyle.BLOCK,
-					"ring": ring, "a0": span.x, "a1": span.y, "disabled": not _row_on(_g_rows, cell),
-					"icon": &"sword" if ring == 0 else &"shield", "arrow": GRID_DIRS[d]})
+			var e: Dictionary = {"text": "", "ring": ring, "a0": span.x, "a1": span.y,
+					"disabled": not _row_on(_g_rows, cell)}
+			if _g_neutral:
+				e.color = CombatStyle.RUNE_STONE
+				e.rune = cell
+			else:
+				e.color = CombatStyle.MELEE if ring == 0 else CombatStyle.BLOCK
+				e.icon = &"sword" if ring == 0 else &"shield"
+				e.arrow = GRID_DIRS[d]
+			entries.append(e)
 			_arc_map.append([&"cell", cell])
 	if _g_back:
 		entries.append({"text": "", "color": CombatStyle.FLEE, "ring": 2, "a0": BACK_SPAN.x,
@@ -269,51 +259,90 @@ func _build_grid_arc(animate: bool) -> void:
 				"a0": END_SPAN.x, "a1": END_SPAN.y, "disabled": false, "font_max": 18})
 		_arc_map.append([&"end", 0])
 	_arc.set_entries(entries, animate)
+	_update_pulse()
 
 
 ## spells: [{name, cost, ...}]. Los que no alcanzan de PM se ven apagados.
 func show_spells(spells: Array, pm: int) -> void:
-	_set_util(true, false)
-	var defs: Array[Dictionary] = []
-	for i: int in spells.size():
-		var s: Dictionary = spells[i]
-		var d: Dictionary = _def("%s\n%d PM" % [s.name, s.cost], &"spell", i, COLOR_GUARD)
-		d.disabled = pm < int(s.cost)
-		defs.append(d)
-	_fill(2, defs)
+	var entries: Array[Dictionary] = []
+	for s: Dictionary in spells:
+		entries.append({"text": String(s.name).to_upper(), "hint": "%d PM" % int(s.cost),
+				"color": CombatStyle.SPELL, "disabled": pm < int(s.cost)})
+	_show_list(entries, &"spell")
 
 
-## items: [{name, desc, count}].
+## items: [{name, desc, count}]. Los que se acabaron se ven apagados.
 func show_items(items: Array) -> void:
-	_set_util(true, false)
-	var defs: Array[Dictionary] = []
-	for i: int in items.size():
-		var it: Dictionary = items[i]
-		var d: Dictionary = _def("%s x%d\n%s" % [it.name, it.count, it.desc], &"item", i, COLOR_MENU)
-		d.disabled = int(it.count) <= 0
-		defs.append(d)
-	_fill(2, defs)
+	var entries: Array[Dictionary] = []
+	for it: Dictionary in items:
+		entries.append({"text": String(it.name).to_upper(), "hint": "x%d · %s" % [int(it.count), it.desc],
+				"color": CombatStyle.ITEMS, "disabled": int(it.count) <= 0})
+	_show_list(entries, &"item")
+
+
+## Reparte las entradas en el arco como el menú principal: hasta 2 por anillo
+## (interior primero); con 5 o 6, 3 por anillo. Volver va al centro.
+func _show_list(entries: Array[Dictionary], kind: StringName) -> void:
+	_reset_arc()
+	_grid_arc = true
+	_g_back = true
+	var n: int = mini(entries.size(), 6)
+	var per: int = 3 if n > 4 else 2
+	var ring0: int = mini(per, n)
+	for i: int in n:
+		var ring: int = 0 if i < ring0 else 1
+		var in_ring: int = ring0 if ring == 0 else n - ring0
+		var j: int = i if ring == 0 else i - ring0
+		var span: Vector2
+		if per == 3:
+			span = GRID_SPANS[j]
+		elif in_ring == 1:
+			span = LIST_SPAN_1
+		else:
+			span = LIST_SPANS_2[j]
+		var e: Dictionary = entries[i]
+		e.ring = ring
+		e.a0 = span.x
+		e.a1 = span.y
+		_arc_map.append([kind, i])
+	entries.resize(n)
+	entries.append({"text": "", "color": CombatStyle.FLEE, "ring": 2, "a0": BACK_SPAN.x,
+			"a1": BACK_SPAN.y, "disabled": false, "icon": &"back"})
+	_arc_map.append([&"back", 0])
+	_arc.set_entries(entries, true)
+	_arc.show()
+	_layout_prompt()
 
 
 func set_back_visible(on: bool) -> void:
-	if _grid_arc:
-		if on != _g_back:
-			_g_back = on
-			_build_grid_arc(false)
-		return
-	_back_button.visible = on
+	if _grid_arc and on != _g_back:
+		_g_back = on
+		_build_grid_arc(false)
 
 
+## Muestra la canción (fila de runas sobre el aviso). Con pistas, el sector de
+## la siguiente nota late en dorado.
 func show_song(song: Array, done: int, hints: bool) -> void:
 	_song.song = song
 	_song.done = done
 	_song.hints = hints
 	_song.show()
 	_song.queue_redraw()
+	_layout_prompt()
+	_update_pulse()
 
 
 func hide_song() -> void:
 	_song.hide()
+	_arc.set_pulse(-1)
+
+
+## Hace latir el sector de la siguiente nota (solo con runas y pistas).
+func _update_pulse() -> void:
+	var idx: int = -1
+	if _g_neutral and _song.visible and _song.hints and _song.done < _song.song.size():
+		idx = _arc_map.find([&"cell", int(_song.song[_song.done])])
+	_arc.set_pulse(idx)
 
 
 ## feint = aviso de finta (aro morado con "?"): va a cambiar de lado.
@@ -337,16 +366,11 @@ func clear_telegraph() -> void:
 
 ## Ilumina un botón un instante (para que se note qué tocaste).
 func mark(kind: StringName, value: int, color: Color = Color.WHITE) -> void:
-	if _grid_arc and _arc.visible:
-		var idx: int = _arc_map.find([kind, value])
-		if idx >= 0:
-			_arc.mark_entry(idx, color)
-			return
-	var b: Button = _buttons.get("%s:%d" % [kind, value])
-	if b == null:
+	if not (_grid_arc and _arc.visible):
 		return
-	b.modulate = color * 1.6
-	create_tween().tween_property(b, "modulate", Color.WHITE, 0.25)
+	var idx: int = _arc_map.find([kind, value])
+	if idx >= 0:
+		_arc.mark_entry(idx, color)
 
 
 ## Texto que sube y se desvanece, a la altura del lado indicado (0..2).
@@ -379,13 +403,8 @@ func banner(text: String) -> void:
 	_banner.visible = not text.is_empty()
 
 
-## Para las pruebas: el botón de cierto evento (o null).
-func button_for(kind: StringName, value: int) -> Button:
-	return _buttons.get("%s:%d" % [kind, value])
-
-
 ## Para las pruebas: punto global donde tocar para emitir ese evento: el
-## sector del arco (menú o cuadrícula en arco) o el centro del botón.
+## centro del sector del arco.
 func point_for(kind: StringName, value: int) -> Vector2:
 	if _arc.visible:
 		if kind == &"menu" and not _grid_arc:
@@ -393,10 +412,7 @@ func point_for(kind: StringName, value: int) -> Vector2:
 		var idx: int = _arc_map.find([kind, value]) if _grid_arc else -1
 		if idx >= 0:
 			return _arc.point_for(idx)
-	var b: Button = button_for(kind, value)
-	if b == null:
-		return Vector2(-1000.0, -1000.0)
-	return b.get_global_rect().get_center()
+	return Vector2(-1000.0, -1000.0)
 
 
 # --- Construcción -------------------------------------------------------------
@@ -437,26 +453,6 @@ func _build() -> void:
 	_banner.hide()
 	root.add_child(_banner)
 
-	_song = SongDisplay.new()
-	_song.custom_minimum_size = Vector2(0, 96)
-	_song.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_song.hide()
-	root.add_child(_song)
-
-	_util_row = HBoxContainer.new()
-	_util_row.add_theme_constant_override("separation", int(GAP))
-	root.add_child(_util_row)
-	_back_button = _make_button("Volver", COLOR_NEUTRAL, Vector2(180, 84))
-	_back_button.button_down.connect(_emit.bind(&"back", 0))
-	_end_button = _make_button("Terminar turno", COLOR_NEUTRAL, Vector2(290, 84))
-	_end_button.button_down.connect(_emit.bind(&"end", 0))
-
-	_cluster_row = HBoxContainer.new()
-	root.add_child(_cluster_row)
-	_cluster = GridContainer.new()
-	_cluster.add_theme_constant_override("h_separation", int(GAP))
-	_cluster.add_theme_constant_override("v_separation", int(GAP))
-
 	var bottom_pad: Control = Control.new()
 	bottom_pad.custom_minimum_size = Vector2(0, 24)
 	bottom_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -468,6 +464,11 @@ func _build() -> void:
 	_bubble = SpeechBubble.new()
 	add_child(_bubble)
 	add_child(_prompt)
+	# La canción: fila de runas encima del aviso (ver _layout_prompt).
+	_song = SongDisplay.new()
+	_song.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_song.hide()
+	add_child(_song)
 	resized.connect(_layout_top)
 
 	# Tus PV/PA/PM: dibujados bajo el arco (ver PlayerHud).
@@ -494,13 +495,6 @@ func apply_hand() -> void:
 	_hud.left_handed = left_handed
 	_dial.left_handed = left_handed
 	_layout_top()
-	for row: HBoxContainer in [_util_row, _cluster_row]:
-		for child: Node in row.get_children():
-			row.remove_child(child)
-	var util_items: Array[Control] = [_back_button, _end_button]
-	_pack(_util_row, util_items)
-	var cluster_items: Array[Control] = [_cluster]
-	_pack(_cluster_row, cluster_items)
 
 
 ## El globo/narración va bajo el dial del rival. DuelUI ya vive dentro de la
@@ -514,86 +508,27 @@ func _layout_top() -> void:
 
 
 ## El aviso: una línea discreta (máx. 2 renglones, 440 px) centrada del lado de
-## la mano. Modo completo: su borde de abajo queda 12 px sobre el punto más alto
-## de la base de piedra del jugador. Modo compacto: justo encima de la fila de
-## arriba de botones (Volver/Terminar) o, si no hay, de la cuadrícula.
+## la mano. Su borde de abajo queda 12 px sobre el punto más alto de la base de
+## piedra del jugador. La canción (fila de runas) va justo encima.
 func _layout_prompt() -> void:
 	if _prompt == null or _hud == null:
 		return
 	var font: Font = _prompt.get_theme_default_font()
 	var h: float = ceilf(font.get_height(PROMPT_SIZE)) * 2.0 + 8.0
 	var w: float = minf(PROMPT_W, size.x - PROMPT_EDGE * 2.0)
-	var bottom: float
-	var x0: float
-	var x1: float
-	if _hud.compact:
-		var row: Control = _util_row if (_back_button.visible or _end_button.visible) else _cluster
-		var r: Rect2 = Rect2(row.global_position - global_position, row.size)
-		if row == _cluster and _cluster.get_child_count() == 0:
-			r = Rect2(_cluster_row.global_position - global_position, Vector2(CLUSTER_W, 0.0))
-		bottom = r.position.y - PROMPT_GAP
-		var cx: float = size.x - HAND_MARGIN - CLUSTER_W * 0.5 if not left_handed else HAND_MARGIN + CLUSTER_W * 0.5
-		x0 = cx - w * 0.5
-	else:
-		var k: float = ArcMenu.scale_for(size.x)
-		bottom = size.y - PlayerHud.BOTTOM_MARGIN - (PlayerHud.STRIP_R if _hud.strip else 462.0) * k - PROMPT_GAP
-		x0 = size.x - PROMPT_EDGE - w if not left_handed else PROMPT_EDGE
-	x1 = x0 + w
+	var k: float = ArcMenu.scale_for(size.x)
+	var bottom: float = size.y - PlayerHud.BOTTOM_MARGIN - (PlayerHud.STRIP_R if _hud.strip else 462.0) * k - PROMPT_GAP
+	var x0: float = size.x - PROMPT_EDGE - w if not left_handed else PROMPT_EDGE
 	_prompt.position = Vector2(x0, bottom - h)
-	_prompt.size = Vector2(x1 - x0, h)
-
-
-func _pack(row: HBoxContainer, items: Array[Control]) -> void:
-	var spacer: Control = Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var margin: Control = Control.new()
-	margin.custom_minimum_size = Vector2(HAND_MARGIN, 0)
-	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if not left_handed:
-		row.add_child(spacer)
-	else:
-		row.add_child(margin)
-	for item: Control in items:
-		row.add_child(item)
-	if left_handed:
-		row.add_child(spacer)
-	else:
-		row.add_child(margin)
+	_prompt.size = Vector2(w, h)
+	_song.size = Vector2(w, SONG_H)
+	_song.position = Vector2(x0, bottom - h - SONG_GAP - SONG_H)
 
 
 func _make_speech_re() -> RegEx:
 	var re: RegEx = RegEx.new()
 	re.compile("(?s)" + _SPEECH_RE)
 	return re
-
-
-func _def(text: String, kind: StringName, value: int, color: Color) -> Dictionary:
-	return {"text": text, "kind": kind, "value": value, "color": color, "disabled": false}
-
-
-func _fill(columns: int, defs: Array[Dictionary], compact: bool = true) -> void:
-	for child: Node in _cluster.get_children():
-		child.queue_free()
-	_buttons.clear()
-	_arc.hide()
-	_grid_arc = false
-	_arc_map.clear()
-	_hud.strip = false
-	_hud.compact = compact
-	_layout_prompt()
-	_buttons["back:0"] = _back_button
-	_buttons["end:0"] = _end_button
-	_cluster.columns = columns
-	_lock_until = Time.get_ticks_msec() + SWAP_LOCK_MS
-	var w: float = (CLUSTER_W - GAP * (columns - 1)) / columns
-	for d: Dictionary in defs:
-		var b: Button = _make_button(d.text, d.color, Vector2(w, CELL_H))
-		b.disabled = d.disabled
-		# button_down = reacciona al TOCAR, no al soltar: se siente inmediato.
-		b.button_down.connect(_emit.bind(d.kind as StringName, d.value as int))
-		_cluster.add_child(b)
-		_buttons["%s:%d" % [d.kind, d.value]] = b
 
 
 func _on_arc_pressed(index: int) -> void:
@@ -608,18 +543,3 @@ func _emit(kind: StringName, value: int) -> void:
 	if Time.get_ticks_msec() < _lock_until:
 		return
 	event.emit(kind, value)
-
-
-func _set_util(back: bool, end: bool) -> void:
-	_back_button.visible = back
-	_end_button.visible = end
-	_layout_prompt()
-
-
-func _make_button(text: String, color: Color, min_size: Vector2) -> Button:
-	var b: Button = Button.new()
-	b.text = text
-	b.custom_minimum_size = min_size
-	b.focus_mode = Control.FOCUS_NONE
-	CombatStyle.style_button(b, color, 26, false)
-	return b

@@ -147,7 +147,7 @@ func test_common_enemy_duel() -> void:
 	var hp_before: int = scav.hp
 	await _tap(_ui.menu_point(2))
 	await _until(func() -> bool: return _duel.phase == &"items", 2.0)
-	await _tap(_ui.button_for(&"item", 2))
+	await _tap(_ui.point_for(&"item", 2))
 	await _until(func() -> bool: return _duel.phase != &"items" and _duel.phase != &"busy", 3.0)
 	_check(hp_before - scav.hp == int(Inventory.CATALOG[&"bomba"].power), "la bomba no hizo su daño fijo (%d)" % (hp_before - scav.hp))
 	_check(inv.count(&"bomba") == 0, "la bomba no se gastó")
@@ -240,7 +240,7 @@ func _end_turn_with_one_hit() -> void:
 func _cast(index: int) -> void:
 	await _tap(_ui.menu_point(1))
 	await _until(func() -> bool: return _duel.phase == &"spell_pick", 2.0)
-	await _tap(_ui.button_for(&"spell", index))
+	await _tap(_ui.point_for(&"spell", index))
 	for note: int in Duel.SPELLS[index].song:
 		await _until(func() -> bool: return _duel.phase == &"song", 2.0)
 		await _seconds(0.15)

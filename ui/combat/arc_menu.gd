@@ -6,7 +6,7 @@ extends Control
 ##
 ## Cada entrada es un sector anular: {text, color, ring, a0, a1, disabled} y,
 ## opcionalmente, {icon: &"sword"/&"shield"/&"back", arrow: &"izq"/&"centro"/&"der",
-## font_max}. Anillos 0 y 1: los de siempre; 2 = botón central (disco r 0-118);
+## font_max, hint: línea chica bajo el texto, rune: 0-5 = runa de canción}. Anillos 0 y 1: los de siempre; 2 = botón central (disco r 0-118);
 ## 3 = franja exterior (r 458-500).
 ## Ángulos en grados medidos desde el pivote P, para mano derecha: 180 apunta a
 ## la izquierda y 270 hacia arriba. En zurdo todo se espeja en horizontal.
@@ -30,6 +30,7 @@ const RING_DELAY: float = 0.05
 const PRESS_TIME: float = 0.15
 const MARK_TIME: float = 0.25
 const START_SCALE: float = 0.85
+const RUNE_SIZE: float = 60.0
 const FONT_MAX: int = 34
 const FONT_MIN: int = 18
 
@@ -49,6 +50,9 @@ var _down_ms: int = -1000
 var _show_t: Array[float] = [1.0, 1.0, 1.0, 1.0]
 var _tween: Tween
 var _marked: int = -1
+## Sector que late en dorado (siguiente nota de la canción), o -1.
+var _pulse: int = -1
+var _pulse_t: float = 0.0
 var _mark_color: Color = Color.WHITE
 
 
@@ -68,6 +72,7 @@ func set_entries(entries: Array[Dictionary], animate: bool = true) -> void:
 	_entries = entries
 	_pressed = -1
 	_marked = -1
+	set_pulse(-1)
 	if _tween:
 		_tween.kill()
 	if animate:
@@ -86,6 +91,22 @@ func set_entry_disabled(index: int, disabled: bool) -> void:
 	if index < 0 or index >= _entries.size():
 		return
 	_entries[index].disabled = disabled
+	queue_redraw()
+
+
+## Hace latir un borde dorado en una entrada (-1 = ninguna).
+func set_pulse(index: int) -> void:
+	_pulse = index if index < _entries.size() else -1
+	set_process(_pulse >= 0)
+	queue_redraw()
+
+
+func pulse_index() -> int:
+	return _pulse
+
+
+func _process(delta: float) -> void:
+	_pulse_t += delta
 	queue_redraw()
 
 
@@ -281,6 +302,11 @@ func _draw() -> void:
 		draw_polyline(glow, Color(1, 1, 1, 0.22 * t), 2.0, true)
 		pts.append(pts[0])
 		draw_polyline(pts, CombatStyle.OUTLINE * fade, OUTLINE_W, true)
+		if i == _pulse and not disabled:
+			var beat: float = 0.5 + 0.5 * sin(_pulse_t * TAU * 1.2)
+			var gold: PackedVector2Array = _sector_points(e, OUTLINE_W + 1.0)
+			gold.append(gold[0])
+			draw_polyline(gold, Color(1.0, 0.85, 0.3, (0.35 + 0.6 * beat) * t), 4.0 + 3.0 * beat, true)
 		_draw_label(e, t, disabled, base)
 		_draw_icons(e, t, disabled, base)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
@@ -299,6 +325,10 @@ func _draw_label(e: Dictionary, alpha: float, disabled: bool, base: Transform2D)
 	if text.is_empty():
 		return
 	var lines: PackedStringArray = text.split("\n")
+	var text_lines: int = lines.size()
+	var hint: String = String(e.get("hint", ""))
+	if not hint.is_empty():
+		lines.append(hint)
 	var ring: int = int(e.ring)
 	var k: float = _scale()
 	var r: float = _mid_radius(e)
@@ -316,7 +346,7 @@ func _draw_label(e: Dictionary, alpha: float, disabled: bool, base: Transform2D)
 		var widest: float = 0.0
 		for line: String in lines:
 			var fs: int = main_size
-			if _is_hint(line):
+			if _is_hint(line) or sizes.size() >= text_lines:
 				fs = maxi(FONT_MIN - 4, roundi(main_size * 0.62))
 			sizes.append(fs)
 			total_h += fs * 1.15
@@ -351,7 +381,8 @@ func _is_hint(line: String) -> bool:
 func _draw_icons(e: Dictionary, alpha: float, disabled: bool, base: Transform2D) -> void:
 	var icon: StringName = e.get("icon", &"")
 	var arrow: StringName = e.get("arrow", &"")
-	if icon == &"" and arrow == &"":
+	var rune: int = int(e.get("rune", -1))
+	if icon == &"" and arrow == &"" and rune < 0:
 		return
 	draw_set_transform_matrix(base)
 	var ring: int = int(e.ring)
@@ -361,6 +392,10 @@ func _draw_icons(e: Dictionary, alpha: float, disabled: bool, base: Transform2D)
 	var line: Color = Color(1, 1, 1, (0.3 if disabled else 1.0) * alpha)
 	var out: Color = CombatStyle.OUTLINE
 	out.a = alpha
+	if rune >= 0:
+		var rc: Color = CombatStyle.RUNE_INK
+		rc.a = (0.3 if disabled else 1.0) * alpha
+		CombatStyle.draw_rune(self, rune, _polar(pivot(), _mid_radius(e), mid_deg), RUNE_SIZE * k, rc)
 	var ic: Vector2 = _polar(pivot(), ICON_R[ring] * k, mid_deg)
 	match icon:
 		&"sword":

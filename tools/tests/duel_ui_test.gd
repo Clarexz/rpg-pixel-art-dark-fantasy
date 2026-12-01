@@ -72,18 +72,105 @@ func _run() -> void:
 			await _tap(far)
 			_check(_events.is_empty(), "%s: un toque lejos del arco en %s emitió %s" % [tag, far, _events])
 	await _check_grid_arc(ui, host)
-	# Con neutral (canciones) vuelve la cuadrícula de botones y el arco se oculta.
-	ui.left_handed = false
-	ui.apply_hand()
-	ui.show_grid(DuelUI.Rows.BOTH, false, false, true)
-	await _wait(0.1)
-	_check(not ui.arc_menu().visible, "el arco sigue visible tras show_grid neutral")
-	_check(ui.button_for(&"cell", 0) != null, "no volvió la cuadrícula")
-	# Y las celdas son rectas (sin inclinación).
-	var cell_box: StyleBoxFlat = ui.button_for(&"cell", 0).get_theme_stylebox("normal") as StyleBoxFlat
-	_check(cell_box.skew == Vector2.ZERO, "las celdas no deberían estar inclinadas")
+	await _check_lists(ui, host)
+	await _check_song(ui, host)
 	await _check_hud(ui, host)
 	await _check_rival(ui, host)
+
+
+## Hechizos e items en el arco: reparto por anillos, apagados, toque y Volver.
+func _check_lists(ui: DuelUI, host: Control) -> void:
+	var spells: Array = [
+		{"name": "Fuego", "cost": 4}, {"name": "Curar", "cost": 4},
+		{"name": "Égida", "cost": 3}, {"name": "Trueno", "cost": 6}]
+	var items: Array = [
+		{"name": "Poción", "desc": "Cura 30", "count": 2}, {"name": "Éter", "desc": "+4 PM", "count": 1},
+		{"name": "Humo", "desc": "Huir", "count": 0}, {"name": "Piedra", "desc": "Lanza", "count": 3}]
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		var tag: String = "zurdo" if left else "diestro"
+		var arc: ArcMenu = ui.arc_menu()
+		ui.show_spells(spells, 5)
+		await _wait(0.5)
+		var pivot: Vector2 = arc.get_global_transform() * arc.pivot()
+		_check(arc.visible and arc.entry_count() == 5, "%s: hechizos: %d entradas en el arco" % [tag, arc.entry_count()])
+		_check(not ui.player_hud().strip, "%s: hechizos: sin franja" % tag)
+		for i: int in 4:
+			var pt: Vector2 = ui.point_for(&"spell", i)
+			_check(Rect2(Vector2.ZERO, host.size).has_point(pt), "%s: hechizo %d fuera de pantalla %s" % [tag, i, pt])
+			var ring0: bool = i < 2
+			var d: float = pt.distance_to(pivot)
+			_check((d < 340.0) == ring0, "%s: hechizo %d en el anillo equivocado (r %.0f)" % [tag, i, d])
+		# Trueno (6 PM) no alcanza con 5 PM: apagado, no emite. Los demás sí.
+		_events.clear()
+		await _tap(ui.point_for(&"spell", 3))
+		_check(_events.is_empty(), "%s: el hechizo apagado emitió %s" % [tag, _events])
+		for i: int in 3:
+			_events.clear()
+			await _tap(ui.point_for(&"spell", i))
+			_check(_events == [[&"spell", i]], "%s: tocar hechizo %d emitió %s" % [tag, i, _events])
+		_events.clear()
+		await _tap(ui.point_for(&"back", 0))
+		_check(_events == [[&"back", 0]], "%s: Volver emitió %s" % [tag, _events])
+		# Uno solo ocupa todo el rango del anillo; 5 se reparten de 3 y 2.
+		ui.show_spells([spells[0]], 9)
+		await _wait(0.3)
+		_check(arc.entry_count() == 2, "%s: un hechizo da 2 entradas con Volver" % tag)
+		ui.show_spells(spells + [{"name": "Hielo", "cost": 2}], 9)
+		await _wait(0.3)
+		_check(arc.entry_count() == 6, "%s: 5 hechizos dan 6 entradas (%d)" % [tag, arc.entry_count()])
+		_check(ui.point_for(&"spell", 2).distance_to(pivot) < 340.0 and ui.point_for(&"spell", 3).distance_to(pivot) > 340.0, "%s: 3 en el anillo interior y 2 afuera" % tag)
+		# Items: el que se acabó (count 0) está apagado.
+		ui.show_items(items)
+		await _wait(0.5)
+		_check(arc.visible and arc.entry_count() == 5, "%s: items: %d entradas" % [tag, arc.entry_count()])
+		_events.clear()
+		await _tap(ui.point_for(&"item", 2))
+		_check(_events.is_empty(), "%s: el item agotado emitió %s" % [tag, _events])
+		_events.clear()
+		await _tap(ui.point_for(&"item", 1))
+		_check(_events == [[&"item", 1]], "%s: tocar item emitió %s" % [tag, _events])
+		_events.clear()
+		await _tap(ui.point_for(&"back", 0))
+		_check(_events == [[&"back", 0]], "%s: Volver de items emitió %s" % [tag, _events])
+
+
+## Canciones como runas: 6 sectores (3 afuera, 3 adentro) y la fila de runas.
+func _check_song(ui: DuelUI, host: Control) -> void:
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		var tag: String = "zurdo" if left else "diestro"
+		var arc: ArcMenu = ui.arc_menu()
+		ui.show_grid(DuelUI.Rows.BOTH, false, false, true)
+		ui.show_song([3, 1, 5], 1, true)
+		await _wait(0.5)
+		var pivot: Vector2 = arc.get_global_transform() * arc.pivot()
+		_check(arc.visible and arc.entry_count() == 6, "%s: canción: %d sectores" % [tag, arc.entry_count()])
+		for cell: int in 6:
+			var pt: Vector2 = ui.point_for(&"cell", cell)
+			_check((pt.distance_to(pivot) < 345.0) == (cell >= 3), "%s: runa %d en el anillo equivocado" % [tag, cell])
+			_events.clear()
+			await _tap(pt)
+			_check(_events == [[&"cell", cell]], "%s: tocar la runa %d emitió %s" % [tag, cell, _events])
+		for base: int in [0, 3]:
+			var xs: Array[float] = [ui.point_for(&"cell", base).x, ui.point_for(&"cell", base + 1).x, ui.point_for(&"cell", base + 2).x]
+			_check(xs[0] < xs[1] and xs[1] < xs[2], "%s: izq/centro/der de las runas %s" % [tag, xs])
+		ui.mark(&"cell", 2)
+		# Con pistas: la siguiente nota (song[1] = celda 1) late; sin pistas, nada.
+		_check(arc.pulse_index() == ui._arc_map.find([&"cell", 1]), "%s: late el sector de la siguiente nota" % tag)
+		ui.show_song([3, 1, 5], 2, true)
+		_check(arc.pulse_index() == ui._arc_map.find([&"cell", 5]), "%s: el pulso no avanzó" % tag)
+		ui.show_song([3, 1, 5], 1, false)
+		_check(arc.pulse_index() == -1, "%s: sin pistas no debería latir nada" % tag)
+		ui.show_song([3, 1, 5], 3, true)
+		_check(arc.pulse_index() == -1, "%s: canción completa sin pulso" % tag)
+		_check(ui._song.visible and ui._song.get_global_rect().size.x > 0.0, "%s: la fila de runas no se ve" % tag)
+		ui.hide_song()
+		_check(not ui._song.visible and arc.pulse_index() == -1, "%s: hide_song no limpió" % tag)
+		ui.show_menu("fácil")
+		_check(arc.entry_count() == 4, "%s: show_menu tras canción" % tag)
 
 
 ## Atacar/Bloquear en el arco: 6 sectores + centro (Volver) + franja (Terminar).
@@ -97,11 +184,7 @@ func _check_grid_arc(ui: DuelUI, host: Control) -> void:
 		var arc: ArcMenu = ui.arc_menu()
 		_check(arc.visible, "%s: el arco no se ve en show_grid" % tag)
 		_check(arc.entry_count() == 8, "%s: el arco de la cuadrícula tiene %d entradas" % [tag, arc.entry_count()])
-		_check(not ui.player_hud().compact, "%s: el HUD debería estar completo con show_grid" % tag)
 		_check(ui.player_hud().strip, "%s: la base debería extenderse con la franja" % tag)
-		for key: String in ["back:0", "end:0", "cell:0", "cell:3"]:
-			var b: Button = ui.button_for(StringName(key.get_slice(":", 0)), int(key.get_slice(":", 1)))
-			_check(b == null or not b.is_visible_in_tree(), "%s: el botón viejo %s se ve" % [tag, key])
 		var pivot: Vector2 = arc.get_global_transform() * arc.pivot()
 		var kinds: Array = [[&"cell", 0], [&"cell", 1], [&"cell", 2], [&"cell", 3], [&"cell", 4], [&"cell", 5], [&"back", 0], [&"end", 0]]
 		for ev: Array in kinds:
@@ -157,8 +240,7 @@ func _check_grid_arc(ui: DuelUI, host: Control) -> void:
 		_check(_events == [[&"menu", 1]], "%s: point_for(menu) emitió %s" % [tag, _events])
 
 
-## El HUD del jugador: completo (pivote del arco) con el menú, y compacto
-## (cuarto de disco en la esquina contraria) cuando hay cuadrícula, sin cruzar botones.
+## El HUD del jugador: siempre completo (pivote del arco) en todas las pantallas.
 func _check_hud(ui: DuelUI, host: Control) -> void:
 	var spells: Array = [
 		{"name": "Trueno", "cost": 4}, {"name": "Egida", "cost": 3}, {"name": "Cura", "cost": 5},
@@ -177,7 +259,7 @@ func _check_hud(ui: DuelUI, host: Control) -> void:
 				"menu": ui.show_menu("fácil")
 				"grid": ui.show_grid(DuelUI.Rows.BOTH, false, false)
 				"grid_util": ui.show_grid(DuelUI.Rows.BOTH, true, true)
-				"neutral": ui.show_grid(DuelUI.Rows.BOTH, true, true, true)
+				"neutral": ui.show_grid(DuelUI.Rows.BOTH, false, false, true)
 				"spells": ui.show_spells(spells, 20)
 				"items": ui.show_items(items)
 			await _wait(0.4)
@@ -187,37 +269,10 @@ func _check_hud(ui: DuelUI, host: Control) -> void:
 			var arc: ArcMenu = ui.arc_menu()
 			var arc_pivot: Vector2 = arc.get_global_transform() * arc.pivot()
 			var hp: Vector2 = hud.get_global_transform() * hud.pivot()
-			if state in ["menu", "grid", "grid_util"]:
-				_check(not hud.compact, "%s: el HUD debería estar en modo completo" % where)
-				_check(hp.is_equal_approx(arc_pivot), "%s: el pivote del HUD %s no coincide con el del arco %s" % [where, hp, arc_pivot])
-				var want_r: float = 506.0 if state == "grid_util" else 462.0
-				_check(is_equal_approx(hud.dial_radius(), want_r), "%s: radio del HUD completo %s" % [where, hud.dial_radius()])
-				continue
-			_check(hud.compact, "%s: el HUD debería estar en modo compacto" % where)
-			# Esquina contraria a la mano, pegada abajo.
-			var want_x: float = host.size.x if left else 0.0
-			_check(is_equal_approx(hp.x, 0.0 if not left else host.size.x), "%s: el pivote del HUD no está en la esquina contraria %s" % [where, hp])
-			_check(hp.x != arc_pivot.x and (hp.x == 0.0 or hp.x == host.size.x), "%s: pivote compacto en x=%s (mano en %s)" % [where, hp.x, arc_pivot.x])
-			_check(not is_equal_approx(hp.x, arc_pivot.x), "%s: el HUD compacto está en la esquina de la mano" % where)
-			_check(hp.y > host.size.y - 60.0, "%s: el HUD no está pegado abajo %s" % [where, hp])
-			_check(is_equal_approx(hud.dial_radius(), 214.0), "%s: el radio del cuarto de disco es %s" % [where, hud.dial_radius()])
-			# Botones visibles: el punto más cercano de cada uno al pivote queda fuera del cuarto de disco.
-			var rects: Array[Rect2] = []
-			for key: String in ["back:0", "end:0", "cell:0", "cell:1", "cell:2", "cell:3", "cell:4", "cell:5",
-					"spell:0", "spell:1", "spell:2", "spell:3", "spell:4", "item:0", "item:1", "item:2", "item:3"]:
-				var b: Button = ui.button_for(StringName(key.get_slice(":", 0)), int(key.get_slice(":", 1)))
-				if b != null and b.is_visible_in_tree():
-					rects.append(b.get_global_rect())
-			for br: Rect2 in rects:
-				var near: Vector2 = Vector2(clampf(hp.x, br.position.x, br.end.x), clampf(hp.y, br.position.y, br.end.y))
-				_check(near.distance_to(hp) > 214.0, "%s: el HUD compacto cruza un botón %s (a %.0f px)" % [where, br, near.distance_to(hp)])
-			_check(rects.size() >= 2, "%s: no se encontraron botones para comparar" % where)
-			# Los segmentos caen dentro de x 0..214 (o el espejo) y de la pantalla.
-			var seg: Rect2 = hud.segment_rect_global(&"pa", 0)
-			_check(Rect2(Vector2.ZERO, host.size).encloses(seg), "%s: el segmento de PA se sale de la pantalla %s" % [where, seg])
-			var limit_ok: bool = seg.end.x <= 214.0 if not left else seg.position.x >= host.size.x - 214.0
-			_check(limit_ok, "%s: el segmento de PA pasa de 214 px %s" % [where, seg])
-			_check(want_x == hp.x, "%s: pivote compacto en x=%s, debía ser %s" % [where, hp.x, want_x])
+			_check(arc.visible, "%s: el arco no se ve" % where)
+			_check(hp.is_equal_approx(arc_pivot), "%s: el pivote del HUD %s no coincide con el del arco %s" % [where, hp, arc_pivot])
+			var want_r: float = 506.0 if state == "grid_util" else 462.0
+			_check(is_equal_approx(hud.dial_radius(), want_r), "%s: radio del HUD %s" % [where, hud.dial_radius()])
 	# 9 PA máximos con 3 llenos: 9 pips, 3 encendidos.
 	ui.left_handed = false
 	ui.apply_hand()
@@ -309,8 +364,8 @@ func _check_rival(ui: DuelUI, host: Control) -> void:
 	ui.apply_hand()
 
 
-## El aviso: encima del arco en el menú; encima de la fila de botones (o de la
-## cuadrícula) en modo compacto. No cruza botones, globo ni la base del jugador.
+## El aviso: siempre encima del arco (y la canción encima del aviso). No cruza
+## el globo ni la base del jugador.
 func _check_prompt(ui: DuelUI, host: Control) -> void:
 	ui.set_rival("Lobo", 30, 40)
 	ui.say("Lobo: \"La última vez cubriste a la izquierda, ¿te acuerdas?\"")
@@ -318,13 +373,15 @@ func _check_prompt(ui: DuelUI, host: Control) -> void:
 	for left: bool in [false, true]:
 		ui.left_handed = left
 		ui.apply_hand()
-		for state: String in ["menu", "grid_arc", "grid_arc_bare", "grid_util", "grid_bare"]:
+		for state: String in ["menu", "grid_arc", "grid_arc_bare", "grid_song", "spells"]:
 			match state:
 				"menu": ui.show_menu("fácil")
 				"grid_arc": ui.show_grid(DuelUI.Rows.BOTH, true, true)
 				"grid_arc_bare": ui.show_grid(DuelUI.Rows.BOTH, false, false)
-				"grid_util": ui.show_grid(DuelUI.Rows.BOTH, true, true, true)
-				"grid_bare": ui.show_grid(DuelUI.Rows.BOTH, false, false, true)
+				"grid_song":
+					ui.show_grid(DuelUI.Rows.BOTH, false, false, true)
+					ui.show_song([5, 2, 0, 3], 1, true)
+				"spells": ui.show_spells([{"name": "Fuego", "cost": 4}], 9)
 			await _wait(0.3)
 			var where: String = "%s/%s" % ["zurdo" if left else "diestro", state]
 			var pl: Label = ui.prompt_label()
@@ -337,28 +394,23 @@ func _check_prompt(ui: DuelUI, host: Control) -> void:
 			var bb: Rect2 = bubble.box_rect()
 			bb = bb.grow_individual(0.0, 0.0, 0.0, SpeechBubble.TAIL_H)
 			_check(not pr.intersects(bb), "%s: el aviso cruza el globo %s vs %s" % [where, pr, bb])
-			for b: Button in [ui._back_button, ui._end_button]:
-				if b.is_visible_in_tree():
-					_check(not pr.intersects(b.get_global_rect()), "%s: el aviso cruza un botón %s" % [where, b.get_global_rect()])
-			for key: String in ["cell:0", "cell:1", "cell:2", "cell:3", "cell:4", "cell:5"]:
-				var cb: Button = ui.button_for(StringName(key.get_slice(":", 0)), int(key.get_slice(":", 1)))
-				if cb != null and cb.is_visible_in_tree():
-					_check(not pr.intersects(cb.get_global_rect()), "%s: el aviso cruza %s" % [where, key])
 			var hand_side: bool = pr.get_center().x > host.size.x * 0.5
 			_check(hand_side != left, "%s: el aviso no está del lado de la mano %s" % [where, pr])
-			if state in ["menu", "grid_arc", "grid_arc_bare"]:
-				var hud: PlayerHud = ui.player_hud()
-				var hp: Vector2 = hud.get_global_transform() * hud.pivot()
-				var reach: float = 506.0 if state == "grid_arc" else 462.0
-				var top: float = hp.y - reach
-				_check(absf(pr.end.y - (top - 12.0)) < 1.0, "%s: el aviso debería terminar 12 px sobre la base (%s vs %s)" % [where, pr.end.y, top - 12.0])
-				# Su caja no toca el arco de la base en ningún punto.
-				var far: Vector2 = Vector2(pr.position.x if not left else pr.end.x, pr.end.y)
-				_check(far.distance_to(hp) > reach, "%s: el aviso toca la base %s" % [where, far])
-			else:
-				var row_top: float = ui._util_row.global_position.y if state == "grid_util" else ui._cluster.global_position.y
-				_check(pr.end.y <= row_top - 11.0, "%s: el aviso no está sobre los botones (%s vs %s)" % [where, pr.end.y, row_top])
-				_check(pr.end.y >= row_top - 14.0, "%s: el aviso está lejos de los botones (%s vs %s)" % [where, pr.end.y, row_top])
+			var hud: PlayerHud = ui.player_hud()
+			var hp: Vector2 = hud.get_global_transform() * hud.pivot()
+			var reach: float = 506.0 if state == "grid_arc" else 462.0
+			var top: float = hp.y - reach
+			_check(absf(pr.end.y - (top - 12.0)) < 1.0, "%s: el aviso debería terminar 12 px sobre la base (%s vs %s)" % [where, pr.end.y, top - 12.0])
+			# Su caja no toca el arco de la base en ningún punto.
+			var far: Vector2 = Vector2(pr.position.x if not left else pr.end.x, pr.end.y)
+			_check(far.distance_to(hp) > reach, "%s: el aviso toca la base %s" % [where, far])
+			if state == "grid_song":
+				var sr: Rect2 = ui._song.get_global_rect()
+				_check(ui._song.visible and not sr.intersects(pr), "%s: la canción cruza el aviso %s vs %s" % [where, sr, pr])
+				_check(not sr.intersects(bb), "%s: la canción cruza el globo %s vs %s" % [where, sr, bb])
+				_check(Rect2(Vector2.ZERO, host.size).encloses(sr), "%s: la canción se sale %s" % [where, sr])
+				_check(sr.end.y <= pr.position.y, "%s: la canción no está sobre el aviso" % where)
+				ui.hide_song()
 	ui.say("")
 
 
@@ -368,28 +420,23 @@ func _check_hp_number(ui: DuelUI, host: Control) -> void:
 	for left: bool in [false, true]:
 		ui.left_handed = left
 		ui.apply_hand()
-		for compact: bool in [false, true]:
-			if compact:
-				ui.show_grid(DuelUI.Rows.BOTH, false, false, true)
-			else:
-				ui.show_menu("fácil")
-			await _wait(0.3)
-			var hud: PlayerHud = ui.player_hud()
-			var r: Rect2 = hud.get_global_transform() * hud.number_rect()
-			var where: String = "%s/%s" % ["zurdo" if left else "diestro", "compacto" if compact else "completo"]
-			_check(Rect2(Vector2.ZERO, host.size).encloses(r), "%s: el número de PV se sale de la pantalla %s" % [where, r])
-			if not compact:
-				var hp: Vector2 = hud.get_global_transform() * hud.pivot()
-				# Los 4 vértices quedan entre el botón central (118) y la barra (184).
-				for c: Vector2 in [r.position, Vector2(r.end.x, r.position.y), Vector2(r.position.x, r.end.y), r.end]:
-					_check(c.distance_to(hp) < 184.0, "%s: el número de PV toca la barra %s" % [where, r])
-					_check(c.distance_to(hp) > 118.0, "%s: el número de PV toca el botón central %s" % [where, r])
-				_check(r.end.y <= hp.y + 12.0, "%s: el número de PV baja del margen %s" % [where, r])
-				# En el mismo lugar con el arco de atacar/bloquear.
-				ui.show_grid(DuelUI.Rows.BOTH, true, true)
-				await _wait(0.2)
-				var r2: Rect2 = hud.get_global_transform() * hud.number_rect()
-				_check(r2.is_equal_approx(r), "%s: el número de PV saltó entre menú y cuadrícula" % where)
+		ui.show_menu("fácil")
+		await _wait(0.3)
+		var hud: PlayerHud = ui.player_hud()
+		var r: Rect2 = hud.get_global_transform() * hud.number_rect()
+		var where: String = "zurdo" if left else "diestro"
+		_check(Rect2(Vector2.ZERO, host.size).encloses(r), "%s: el número de PV se sale de la pantalla %s" % [where, r])
+		var hp: Vector2 = hud.get_global_transform() * hud.pivot()
+		# Los 4 vértices quedan entre el botón central (118) y la barra (184).
+		for c: Vector2 in [r.position, Vector2(r.end.x, r.position.y), Vector2(r.position.x, r.end.y), r.end]:
+			_check(c.distance_to(hp) < 184.0, "%s: el número de PV toca la barra %s" % [where, r])
+			_check(c.distance_to(hp) > 118.0, "%s: el número de PV toca el botón central %s" % [where, r])
+		_check(r.end.y <= hp.y + 12.0, "%s: el número de PV baja del margen %s" % [where, r])
+		# En el mismo lugar con el arco de atacar/bloquear.
+		ui.show_grid(DuelUI.Rows.BOTH, true, true)
+		await _wait(0.2)
+		var r2: Rect2 = hud.get_global_transform() * hud.number_rect()
+		_check(r2.is_equal_approx(r), "%s: el número de PV saltó entre menú y cuadrícula" % where)
 
 
 ## Toca un punto global (como el pulgar): ScreenTouch abajo y arriba.

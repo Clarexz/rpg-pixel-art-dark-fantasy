@@ -131,7 +131,7 @@ func _run() -> void:
 	await _until(func() -> bool: return _duel.phase == &"spell_pick", 2.0)
 	var pm_before: int = _duel.pm
 	rival_before = _rival.hp
-	await _tap(_ui.button_for(&"spell", 0))
+	await _tap(_ui.point_for(&"spell", 0))
 	for note: int in Duel.SPELLS[0].song:
 		await _until(func() -> bool: return _duel.phase == &"song", 2.0)
 		await _seconds(0.15)
