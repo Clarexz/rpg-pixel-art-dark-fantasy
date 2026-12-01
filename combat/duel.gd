@@ -15,7 +15,9 @@ extends CanvasLayer
 ## del golpe es perfecto, no te hace daño y recuperas PA) o una apertura (el
 ## enemigo se descubre: golpea la fila de abajo del mismo lado a tiempo). Los
 ## golpes salen de su patrón (combat/enemy_ai.gd): simple, combo, finta o
-## cargado. Según qué tan bien te fue en la ronda, tu siguiente turno pega
+## cargado. Antes de ejecutar la ronda hay una muestra: la UI recorre los beats
+## en orden (con las fintas ya decididas) y los toques de esa fase no cuentan.
+## Según qué tan bien te fue en la ronda, tu siguiente turno pega
 ## con un multiplicador (0.5x a 2x).
 ##
 ## Todo el flujo usa `await` (como async/await en JS): el código se lee en
@@ -24,6 +26,9 @@ extends CanvasLayer
 signal finished(result: StringName)  # &"win", &"lose" o &"fled"
 ## Ya se actualizó la memoria del rival (el mundo la guarda en disco).
 signal memory_saved(memory: RivalMemory)
+## Cada beat de la fase de muestra (lo mismo que recibe la UI en round_show;
+## sirve para las pruebas).
+signal round_shown(index: int, kind: StringName, side: int, feint: bool, seconds: float)
 
 const PLAYER_MAX_HP: int = 100
 const PA_MAX: int = 10
@@ -68,6 +73,12 @@ const OPENING_WINDUP: float = 0.7
 const OPENING_WINDOW: float = 0.35
 ## Duración del hitstop de una apertura acertada.
 const OPENING_HITSTOP: float = 0.05
+## Segundos máximos que se muestra cada beat en la fase de muestra.
+const SHOW_BEAT_MAX: float = 0.45
+## Segundos máximos que dura toda la muestra (repartidos entre los beats).
+const SHOW_MAX: float = 2.4
+## Pausa entre el final de la muestra y el primer beat real.
+const SHOW_PAUSE: float = 0.6
 ## Pausa entre beats de una ronda.
 const BEAT_GAP: float = 0.2
 ## Segundos que se muestra el resultado de la ronda.
@@ -116,7 +127,9 @@ var block_presses: int = 0
 var round_multiplier: float = 1.0
 ## Porcentaje (0..1) de la última ronda.
 var last_round_percent: float = 0.0
-## Tipo de cada beat de la ronda actual (&"strike" o &"opening"), en orden.
+## Tipo de cada beat de la ronda actual, en orden: &"strike", &"opening",
+## &"charge" (marcador "empieza a cargar", no puntúa) o &"charged" (el golpe
+## cargado que se suelta; puntúa como un golpe).
 var round_kinds: Array[StringName] = []
 ## Puntos de cada beat ya jugado de la ronda actual.
 var round_points: Array[float] = []
@@ -129,6 +142,8 @@ var charging: bool = false
 ## Items que ganaste al vencer (nombres), para mostrar y para las pruebas.
 var loot_won: PackedStringArray = []
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+## Segundos que se muestra cada beat en la fase de muestra de la ronda actual.
+var show_beat: float = 0.0
 
 var _player: Player
 var _enemy: Enemy
@@ -145,7 +160,7 @@ var zone_id: StringName = &"greybox"
 var _transition: PixelateTransition
 var _reading: PowerReading
 var _step: int = 0
-## Si la ronda actual incluye una carga: el movimiento y el beat donde empieza.
+## Si la ronda actual incluye una carga: el movimiento y el índice de su marcador.
 var _charge_move: EnemyMove
 var _charge_at: int = -1
 var _aegis: bool = false
@@ -651,19 +666,21 @@ func _enemy_turn() -> void:
 		_ui.prompt("¡Turno de %s! Bloquea los escudos y golpea las espadas." % _enemy.display_name)
 	_ui.show_grid(DuelUI.Rows.BOTH, false, false)
 	_ui_call(&"round_start", [round_kinds])
-	await _wait(0.6)
+	await _show_round(beats)
 	round_points = []
 	for i: int in beats.size():
-		if i == _charge_at:
+		var beat: Dictionary = beats[i]
+		var points: float = 0.0
+		if beat.kind == &"charge":
+			# Marcador: no puntúa ni se toca.
 			await _start_charge(_charge_move)
 			_ui.prompt("¡Está cargando: aprovecha!")
-		var beat: Dictionary = beats[i]
-		var points: float
-		if beat.kind == &"opening":
-			points = await _opening(int(beat.side), i)
 		else:
-			points = await _strike(beat.move, int(beat.side), bool(beat.feint), int(beat.damage), i)
-		round_points.append(points)
+			if beat.kind == &"opening":
+				points = await _opening(int(beat.side), i)
+			else:
+				points = await _strike(beat.move, int(beat.side), bool(beat.feint), int(beat.damage), i, int(beat.shown))
+			round_points.append(points)
 		if hp <= 0:
 			break
 		if i < beats.size() - 1:
@@ -687,6 +704,24 @@ func _enemy_turn() -> void:
 		await _wait(ROUND_RESULT_HOLD)
 
 
+## Fase de muestra: la UI recorre los beats de la ronda (con el lado que se
+## verá en cada uno) y luego hace una pausa. Los toques de aquí se ignoran:
+## nadie espera eventos en este tramo (_next_event) y las señales sin
+## oyente se pierden, así que ninguno llega al primer aviso.
+func _show_round(beats: Array[Dictionary]) -> void:
+	phase = &"round_show"
+	show_beat = minf(SHOW_BEAT_MAX, SHOW_MAX / maxi(beats.size(), 1))
+	for i: int in beats.size():
+		var beat: Dictionary = beats[i]
+		var feint: bool = bool(beat.get("feint", false))
+		var side: int = int(beat.get("shown", beat.side))
+		_ui_call(&"round_show", [i, beat.kind, side, feint, show_beat])
+		round_shown.emit(i, beat.kind, side, feint, show_beat)
+		await _wait(show_beat)
+	_ui_call(&"round_go", [SHOW_PAUSE])
+	await _wait(SHOW_PAUSE)
+
+
 ## Multiplicador de tu próximo turno según el porcentaje (0..1) de la ronda.
 static func multiplier_for(percent: float) -> float:
 	for i: int in ROUND_STEPS.size():
@@ -706,7 +741,9 @@ func _build_round() -> Array[Dictionary]:
 	_charge_at = -1
 	if charging and last_move != null:
 		# El golpe cargado sale primero.
-		strike_beats.append(_strike_beat(last_move, rng.randi_range(0, 2), false, last_move.damage, -1))
+		var charged_beat: Dictionary = _strike_beat(last_move, rng.randi_range(0, 2), false, last_move.damage, -1)
+		charged_beat.kind = &"charged"
+		strike_beats.append(charged_beat)
 	var combo_id: int = 0
 	var carry_on: bool = true
 	while carry_on and strike_beats.size() < strikes:
@@ -730,6 +767,7 @@ func _build_round() -> Array[Dictionary]:
 	var beats: Array[Dictionary] = _spread_openings(strike_beats, openings)
 	if _charge_move != null:
 		_charge_at = beats.size()
+		beats.append({"kind": &"charge", "side": -1, "feint": false, "combo": -1})
 		for n: int in strikes - strike_beats.size():
 			beats.append(_opening_beat())
 	round_kinds = []
@@ -739,7 +777,9 @@ func _build_round() -> Array[Dictionary]:
 
 
 func _strike_beat(move: EnemyMove, side: int, feint: bool, damage: int, combo: int) -> Dictionary:
-	return {"kind": &"strike", "side": side, "feint": feint, "move": move, "damage": damage, "combo": combo}
+	# "shown" = el lado que se muestra primero (en una finta, el falso).
+	var shown: int = EnemyAI.feint_side(side, rng) if feint else side
+	return {"kind": &"strike", "side": side, "shown": shown, "feint": feint, "move": move, "damage": damage, "combo": combo}
 
 
 func _opening_beat() -> Dictionary:
@@ -829,13 +869,14 @@ func _cancel_charge() -> void:
 
 
 ## Un golpe del enemigo: aviso (o finta), esperar tu bloqueo, resolver.
-## beat_index = lugar en la ronda (-1 si es un golpe extra). Devuelve los
+## beat_index = lugar en la ronda (-1 si es un golpe extra). shown_side = lado
+## falso de la finta (lo decide _build_round; -1 = se elige aquí). Devuelve los
 ## puntos que cuenta para la ronda.
-func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int, beat_index: int = -1) -> float:
+func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int, beat_index: int = -1, shown_side: int = -1) -> float:
 	var windup: float = _tactics.pick_windup_for(move.windup, rng)
 	impact_at = _now() + windup
 	phase = &"block"
-	var shown: int = EnemyAI.feint_side(side, rng) if feint else side
+	var shown: int = shown_side if shown_side != -1 else (EnemyAI.feint_side(side, rng) if feint else side)
 	telegraph_side = shown
 	telegraph_is_feint = feint
 	_ui.telegraph(shown, windup, PERFECT_WINDOW, feint)

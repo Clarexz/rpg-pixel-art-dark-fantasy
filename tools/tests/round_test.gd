@@ -5,8 +5,11 @@ extends Node
 ## b) multiplier_for, c) ronda perfecta = x2 y el siguiente golpe pega doble,
 ## d) ronda sin tocar = x0.5 y las aperturas falladas no quitan vida,
 ## e) tocar en la ventana de una apertura acierta y antes no, f) el
-## multiplicador vuelve a 1.0 al terminar tu turno, g) gólem: tras la carga
-## el resto de la ronda son aperturas y sigue cargando.
+## multiplicador vuelve a 1.0 al terminar tu turno, g) gólem: la carga pone el marcador
+## &"charge" (no puntúa) y el resto de la ronda son aperturas; la ronda siguiente
+## abre con &"charged", h) fase de muestra (round_show): un aviso por beat con
+## lo mismo que luego se ejecuta, show_beat = min(0.45, 2.4/N), los toques de la
+## muestra no hacen nada, el % excluye el marcador y las fintas muestran el lado falso.
 ## Los toques se mandan emitiendo la señal de la UI. Corre en CI con:
 ## godot --headless --path . res://tools/tests/round_test.tscn
 
@@ -18,6 +21,8 @@ var _player: Player
 var _duel: Duel
 var _ui: DuelUI
 var _enemy: Enemy
+## Lo que Duel mostró en round_show: [index, kind, side, feint, seconds].
+var _shown: Array = []
 
 
 func _ready() -> void:
@@ -34,6 +39,8 @@ func _ready() -> void:
 	await _frames(10)
 	_player.settings.haptics_enabled = false
 	_duel.rng.seed = 5
+	_duel.round_shown.connect(func(i: int, kind: StringName, side: int, feint: bool, secs: float) -> void:
+		_shown.append([i, kind, side, feint, secs]))
 	await _run()
 	if _failures.is_empty():
 		print("ROUND TEST OK")
@@ -155,19 +162,130 @@ func _run() -> void:
 	await _play_round(false)
 	_check(_duel.charging, "el gólem no quedó cargando")
 	var kinds: Array[StringName] = _duel.round_kinds
-	_check(kinds.size() == golem.data.round_beats, "la ronda del gólem no tiene %d beats (%s)" % [golem.data.round_beats, str(kinds)])
+	var marker: int = kinds.find(&"charge")
+	_check(kinds.size() == golem.data.round_beats + 1, "la ronda del gólem no tiene %d beats con el marcador (%s)" % [golem.data.round_beats + 1, str(kinds)])
+	_check(kinds.count(&"charge") == 1 and marker == _duel._charge_at and marker > 0, "debía haber un solo marcador de carga en _charge_at (%s)" % str(kinds))
 	_check(kinds[0] == &"strike", "el primer beat del gólem debía ser un golpe (%s)" % str(kinds))
-	var strikes: int = kinds.count(&"strike")
-	_check(strikes == 1, "antes de la carga solo cabía el Puñetazo (%s)" % str(kinds))
-	for i: int in range(1, kinds.size()):
-		_check(kinds[i] == &"opening", "tras la carga, el beat %d debía ser apertura (%s)" % [i, str(kinds)])
+	_check(kinds.count(&"strike") == 1, "antes de la carga solo cabía el Puñetazo (%s)" % str(kinds))
+	for i: int in kinds.size():
+		if i != 0 and i != marker:
+			_check(kinds[i] == &"opening", "fuera del marcador, el beat %d debía ser apertura (%s)" % [i, str(kinds)])
 	_check(_duel.last_move.kind == EnemyMove.Kind.CHARGED, "el último movimiento debía ser el cargado")
+	# e) El marcador no puntúa: el % es el promedio de los demás beats.
+	print("Paso 8: el marcador de carga no puntúa y el % lo excluye.")
+	_check(_duel.round_points.size() == kinds.size() - 1, "el marcador no debía puntuar (%d puntos, %d beats)" % [_duel.round_points.size(), kinds.size()])
+	_check(_duel.last_round_percent == 0.0, "sin tocar, el %% debía ser 0 aunque haya marcador (%.2f)" % _duel.last_round_percent)
+	_check(is_equal_approx(_duel.show_beat, minf(Duel.SHOW_BEAT_MAX, Duel.SHOW_MAX / kinds.size())), "show_beat no sigue la fórmula (%.3f)" % _duel.show_beat)
+
+	# g) La ronda siguiente abre con el golpe cargado.
+	print("Paso 9: la ronda siguiente abre con &\"charged\" y los toques de la muestra no hacen nada.")
+	_enemy.hp = _enemy.max_hp
+	_shown.clear()
+	_send(&"end", 0)
+	var done: Array = await _watch_round(true)
+	var kinds2: Array[StringName] = _duel.round_kinds
+	_check(kinds2[0] == &"charged", "el primer beat tras cargar debía ser &\"charged\" (%s)" % str(kinds2))
+	_check(not done.is_empty() and done[0].phase == &"block", "el golpe cargado debía ejecutarse como golpe")
+	_check_round_matches(done, kinds2.size(), "gólem")
+	_check(_duel.round_points.size() == kinds2.size() - kinds2.count(&"charge"), "solo strike, charged y opening puntúan (%s)" % str(_duel.round_points))
+	# El % es el promedio de los puntos (sin el marcador).
+	var sum: float = 0.0
+	for pt: float in _duel.round_points:
+		sum += pt
+	_check(is_equal_approx(_duel.last_round_percent, sum / maxf(_duel.round_points.size(), 1)), "el %% no es el promedio de round_points")
+	# Rematar al gólem.
+	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
+	golem.hp = 1
+	_send(&"menu", 0)
+	await _until(func() -> bool: return _duel.phase == &"melee", 2.0)
+	_send(&"cell", 3)
+	await _until(func() -> bool: return not _duel.is_active(), 15.0)
+
+	# h) Lobo: 7 beats y una finta: lo mostrado es lo falso y es lo que pasa.
+	print("Paso 10: lobo: la muestra enseña el lado falso de la finta (feint = true) y show_beat = 2.4/7.")
+	var wolf: Enemy = _world.zone.get_node("Enemies/AshWolf")
+	_enemy = wolf
+	_player.global_position = wolf.global_position + Vector3(0, 0, 2.0)
+	_world._on_enemy_engaged(wolf, &"player")
+	await _until(func() -> bool: return _duel.phase == &"menu", 8.0)
+	_duel._step = 1  # Amago (finta)
+	_shown.clear()
+	_send(&"end", 0)
+	var done3: Array = await _watch_round(false)
+	var n3: int = _duel.round_kinds.size()
+	_check(n3 == 7, "la ronda del lobo debía tener 7 beats (%d)" % n3)
+	_check(is_equal_approx(_duel.show_beat, 2.4 / 7.0) and _duel.show_beat < Duel.SHOW_BEAT_MAX, "show_beat con 7 beats debía ser ~0.343 (%.3f)" % _duel.show_beat)
+	var feints: int = 0
+	for e: Array in _shown:
+		if e[3]:
+			feints += 1
+	_check(feints >= 1, "el lobo debía mostrar al menos una finta (%s)" % str(_shown))
+	_check_round_matches(done3, n3, "lobo")
+	for e: Dictionary in done3:
+		if e.feint:
+			_check(e.after != e.side, "tras la finta el aviso debía cambiar de lado (%s)" % str(e))
+
+
+## Un aviso por beat en la muestra (en orden y con round_kinds), y cada beat
+## ejecutado coincide con lo mostrado (kind, lado y finta).
+func _check_round_matches(done: Array, count: int, who: String) -> void:
+	_check(_shown.size() == count, "%s: round_show debía llamarse %d veces (%d)" % [who, count, _shown.size()])
+	var expect_secs: float = minf(Duel.SHOW_BEAT_MAX, Duel.SHOW_MAX / maxi(count, 1))
+	var executed: Array = []
+	for i: int in _shown.size():
+		var e: Array = _shown[i]
+		_check(e[0] == i and i < _duel.round_kinds.size() and e[1] == _duel.round_kinds[i], "%s: round_show %d no coincide con round_kinds" % [who, i])
+		_check(is_equal_approx(e[4], expect_secs), "%s: el beat %d se mostró %.3f s (debía ser %.3f)" % [who, i, e[4], expect_secs])
+		if e[1] == &"charge":
+			_check(e[2] == -1 and not e[3], "%s: el marcador debía llegar con side -1 y feint false" % who)
+		else:
+			executed.append(e)
+	_check(done.size() == executed.size(), "%s: se ejecutaron %d beats y se mostraron %d" % [who, done.size(), executed.size()])
+	for i: int in mini(done.size(), executed.size()):
+		var shown_kind: StringName = executed[i][1]
+		var want: StringName = &"opening" if shown_kind == &"opening" else &"block"
+		_check(done[i].phase == want, "%s: el beat %d se mostró como %s y se ejecutó como %s" % [who, i, shown_kind, done[i].phase])
+		_check(done[i].side == executed[i][2], "%s: el beat %d se mostró en el lado %d y salió en el %d" % [who, i, executed[i][2], done[i].side])
+		_check(done[i].feint == executed[i][3], "%s: el beat %d: finta mostrada %s y ejecutada %s" % [who, i, executed[i][3], done[i].feint])
+
+
+## Mira la ronda del rival sin bloquear nada: espera la muestra (si tap_show,
+## manda toques arriba y abajo durante ella y comprueba que no cambian nada),
+## y devuelve cada beat ejecutado: {phase, side, feint, after}.
+func _watch_round(tap_show: bool) -> Array:
+	var done: Array = []
+	await _until(func() -> bool: return _duel.phase == &"round_show", 4.0)
+	_check(_duel.phase == &"round_show", "no empezó la fase de muestra (fase %s)" % _duel.phase)
+	var snap: Dictionary = _duel.stats.duplicate()
+	var hp0: int = _duel.hp
+	var pa0: int = _duel.pa
+	while _duel.phase == &"round_show":
+		if tap_show:
+			_send(&"cell", 1)
+			_send(&"cell", 4)
+		await _frames(1)
+	if tap_show:
+		_check(_duel.stats == snap, "los toques de la muestra cambiaron stats (%s)" % str(_duel.stats))
+		_check(_duel.hp == hp0 and _duel.pa == pa0, "los toques de la muestra cambiaron hp/pa")
+		_check(_duel.block_presses == 0 and _duel.block_locked_until == 0.0, "un toque de la muestra llegó al primer beat (presses %d)" % _duel.block_presses)
+	var last_impact: float = -1.0
+	var end: float = _now() + 25.0
+	while _duel.phase != &"menu" and _duel.is_active() and _now() < end:
+		if _duel.phase in [&"block", &"opening"] and _duel.impact_at != last_impact:
+			last_impact = _duel.impact_at
+			var e: Dictionary = {"phase": _duel.phase, "side": _duel.telegraph_side, "feint": _duel.telegraph_is_feint, "after": -1}
+			done.append(e)
+			if e.feint:
+				await _until(func() -> bool: return not _duel.telegraph_is_feint, 2.0)
+				e.after = _duel.telegraph_side
+		await _frames(1)
+	return done
 
 
 ## Juega la ronda del enemigo hasta que vuelve tu menú. perfect = bloquea cada
 ## golpe y acierta cada apertura; si no, no toca nada.
 func _play_round(perfect: bool) -> void:
-	await _until(func() -> bool: return _duel.phase in [&"rival", &"block", &"opening"], 3.0)
+	await _until(func() -> bool: return _duel.phase in [&"rival", &"round_show", &"block", &"opening"], 3.0)
 	var last_impact: float = -1.0
 	var end: float = _now() + 20.0
 	while _duel.phase != &"menu" and _duel.is_active() and _now() < end:
@@ -198,7 +316,7 @@ func _hit_and_check(expected: int) -> void:
 	await _until(func() -> bool: return _duel.phase == &"melee", 3.0)
 	_check(before - _enemy.hp == expected, "el golpe debía hacer %d (hizo %d)" % [expected, before - _enemy.hp])
 	_send(&"end", 0)
-	await _until(func() -> bool: return _duel.phase in [&"rival", &"block", &"opening"], 3.0)
+	await _until(func() -> bool: return _duel.phase in [&"rival", &"round_show", &"block", &"opening"], 3.0)
 	_check(_duel.round_multiplier == 1.0, "al terminar tu turno el multiplicador no volvió a 1.0")
 	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
 
