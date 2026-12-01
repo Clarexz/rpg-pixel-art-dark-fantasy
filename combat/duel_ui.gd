@@ -83,6 +83,20 @@ const FAIL_BLINK_TIME: float = 0.35
 const ARC_SHAKE_PX: float = 6.0
 const ARC_SHAKE_TIME: float = 0.2
 const PERFECT_GOLD: Color = Color(1.0, 0.85, 0.3)
+## Aperturas: destello de acierto (naranja dorado) y parpadeo gris de fallo.
+const OPENING_HIT_FLASH: Color = Color(1.0, 0.72, 0.28)
+const OPENING_MISS_FLASH: Color = Color(0.7, 0.7, 0.74)
+const OPENING_HIT_TIME: float = 0.35
+## Fin de la ronda: tiempos por defecto (Duel.ROUND_RESULT_HOLD manda) y colores.
+const ROUND_RESULT_HOLD_DEFAULT: float = 0.8
+const ROUND_RESULT_FADE: float = 0.25
+const RESULT_CREAM: Color = Color(0.96, 0.9, 0.75)
+const RESULT_RED: Color = Color(0.8, 0.32, 0.3)
+const RESULT_VEIL: Color = Color(0.03, 0.01, 0.05, 0.5)
+## Insignia del multiplicador: radio y ángulo (grados) donde se pega al arco.
+const BADGE_R: float = 344.0
+const BADGE_MENU_DEGS: Array[float] = [213.0, 258.0]
+const BADGE_GRID_DEG: float = 260.0
 const NORMAL_FLASH: Color = Color(0.72, 0.86, 1.0)
 
 ## Ajustes de controles (vibración y sacudida). Duel los pasa a `start`, pero no
@@ -131,6 +145,8 @@ var _bc_start: int = 0
 var _bc_windup: float = 0.0
 var _bc_window: float = 0.0
 ## Toque rechazado: lado y fin (µs).
+## La carga es de una apertura (sector de espada, fila de abajo) y no de un golpe.
+var _bc_opening: bool = false
 var _lock_side: int = -1
 var _lock_end: int = 0
 var _fx_tween: Tween
@@ -150,6 +166,18 @@ var _g_back: bool = false
 var _g_end: bool = false
 ## La cuadrícula viene de show_grid (no de una lista de hechizos/items).
 var _g_cells: bool = false
+## Hay una ronda del rival en curso (round_start): con la cuadrícula BOTH el
+## arco usa el layout de ronda (escudos afuera, espadas activas adentro).
+var _round: bool = false
+## Lo que muestra la lista (&"spell" / &"item") o &"" si no es una lista.
+var _list_kind: StringName = &""
+## Multiplicador de daño de tu turno (1.0 = sin insignia) y sus placas.
+var _mult: float = 1.0
+var _badges: Array[MultBadge] = []
+## Cartel del resultado de la ronda (velo + % + xN) y su animación.
+var _result_fx: Control
+var _result_veil: ColorRect
+var _result_tween: Tween
 
 
 func _ready() -> void:
@@ -285,6 +313,7 @@ func show_menu(flee_hint: String = "") -> void:
 	_arc.show()
 	_layout_prompt()
 	_announce_turn(&"player")
+	_update_badges()
 
 
 ## Para las pruebas: punto global (centro) del sector `index` del menú en arco.
@@ -300,7 +329,8 @@ func arc_menu() -> ArcMenu:
 ## La cuadrícula de 6 celdas en el arco. Atacar/Bloquear con colores y flechas;
 ## con neutral = true (canciones) son 6 runas sobre piedra.
 func show_grid(rows: Rows, back: bool, end: bool, neutral: bool = false) -> void:
-	_reset_arc()
+	# Si la ronda ya empezó (round_start llegó antes), la cuadrícula de la ronda la conserva.
+	_reset_arc(_round and rows == Rows.BOTH and not back and not end and not neutral)
 	_grid_arc = true
 	_g_neutral = neutral
 	_g_cells = true
@@ -311,8 +341,10 @@ func show_grid(rows: Rows, back: bool, end: bool, neutral: bool = false) -> void
 	_build_grid_arc(true)
 	_arc.show()
 	_layout_prompt()
+	# Con BOTH ya no se sabe de quién es el turno: la franja la lanza round_start.
 	if not neutral and rows == Rows.TOP and not back and not end:
 		_announce_turn(&"rival")
+	_update_badges()
 
 
 func set_rows(rows: Rows) -> void:
@@ -330,11 +362,14 @@ func set_rows(rows: Rows) -> void:
 			_arc.set_entry_disabled(idx, not _row_on(rows, cell))
 
 
-## Turno del rival (solo la fila de bloqueo, no canción, sin franja): los 3
-## sectores de bloqueo van en el aro de afuera, más grueso (r 374-500); los de
-## ataque se quedan en el aro de adentro, apagados.
+## Turno del rival (no canción, sin franja): los 3 sectores de bloqueo van en el
+## aro de afuera, más grueso (r 374-500). Con solo la fila de bloqueo (TOP) los
+## de ataque se quedan en el aro de adentro, apagados; en una ronda (round_start
+## + BOTH) esos de adentro (r 220-340) están ACTIVOS: son las aperturas.
 func _block_layout() -> bool:
-	return _grid_arc and _g_cells and not _g_neutral and _g_rows == Rows.TOP and not _g_end
+	if not (_grid_arc and _g_cells and not _g_neutral and not _g_end):
+		return false
+	return _g_rows == Rows.TOP or (_round and _g_rows == Rows.BOTH and not _g_back)
 
 
 func _row_on(rows: Rows, cell: int) -> bool:
@@ -344,14 +379,17 @@ func _row_on(rows: Rows, cell: int) -> bool:
 
 ## Deja el arco listo para un menú nuevo: sin canción, sin franja, sin toques
 ## viejos (el mismo pulgar no "toca" el sector nuevo que aparece debajo).
-func _reset_arc() -> void:
+func _reset_arc(keep_round: bool = false) -> void:
+	if not keep_round:
+		_round = false
+		_telegraph.hide_row()
+	_list_kind = &""
 	_grid_arc = false
 	_g_cells = false
 	_g_neutral = false
 	_arc_map.clear()
 	_hud.strip = false
 	_song.hide()
-	_telegraph.hide_row()
 	_end_arc_fade()
 	_stop_charge()
 	_unlock()
@@ -418,6 +456,7 @@ func _show_list(entries: Array[Dictionary], kind: StringName) -> void:
 	_reset_arc()
 	_grid_arc = true
 	_g_back = true
+	_list_kind = kind
 	var n: int = mini(entries.size(), 6)
 	var per: int = 3 if n > 4 else 2
 	var ring0: int = mini(per, n)
@@ -444,6 +483,7 @@ func _show_list(entries: Array[Dictionary], kind: StringName) -> void:
 	_arc.set_entries(entries, true)
 	_arc.show()
 	_layout_prompt()
+	_update_badges()
 
 
 func set_back_visible(on: bool) -> void:
@@ -537,7 +577,7 @@ func telegraph(side: int, windup: float, perfect_window: float, feint: bool = fa
 ## La finta cambia de lado.
 func retarget(side: int) -> void:
 	_telegraph.retarget(side)
-	if _bc_side >= 0:
+	if _bc_side >= 0 and not _bc_opening:
 		_bc_side = side
 		_push_charge()
 
@@ -567,14 +607,181 @@ func _sync_row_top() -> void:
 	_telegraph.top_limit = bottom + 10.0 if bottom > 0.0 else 0.0
 
 
+# --- Ronda del rival ----------------------------------------------------------
+
+## Empieza la ronda: la fila del centro con TODAS las casillas (golpe = escudo,
+## apertura = espada), la franja "TURNO DE X" y, si la cuadrícula ya está en
+## pantalla con BOTH, el layout de ronda (escudos r 374-500, espadas r 220-340).
+func round_start(kinds: Array) -> void:
+	_clear_result()
+	var was_block: bool = _block_layout()
+	_round = true
+	_sync_row_top()
+	_telegraph.round_start(kinds)
+	if _grid_arc and _block_layout() != was_block:
+		_build_grid_arc(true)
+		_layout_prompt()
+	_announce_turn(&"rival")
+	_update_badges()
+
+
+## Fin de la ronda (no llega si el jugador muere): velo suave, el % grande, el
+## xN con rebote y "a tu siguiente ataque", ROUND_RESULT_HOLD s y se desvanece.
+## La fila tachada se queda a la vista encima.
+func round_result(percent: float, mult: float) -> void:
+	var hold: float = _duel_const("ROUND_RESULT_HOLD", ROUND_RESULT_HOLD_DEFAULT)
+	_telegraph.finish_round(hold)
+	_clear_result()
+	var fx: Control = Control.new()
+	fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# El velo va detrás de todo el HUD (no tapa los diales); el texto, sobre el arco.
+	var veil: ColorRect = ColorRect.new()
+	veil.color = RESULT_VEIL
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(veil)
+	move_child(veil, 0)
+	_result_veil = veil
+	var box: VBoxContainer = VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", -10)
+	var pct: Label = _result_label("%d%%" % roundi(clampf(percent, 0.0, 1.0) * 100.0), 80, RESULT_CREAM, true)
+	var mul_col: Color = RESULT_RED if mult < 1.0 - 0.0001 else (Color.WHITE if absf(mult - 1.0) < 0.0001 else PERFECT_GOLD)
+	var mul: Label = _result_label(MultBadge.mult_text(mult), 128, mul_col, true)
+	var sub: Label = _result_label("a tu siguiente ataque", 28, Color.WHITE, false)
+	for l: Label in [pct, mul, sub]:
+		box.add_child(l)
+	fx.add_child(box)
+	add_child(fx)
+	_result_fx = fx
+	# Debajo de la fila de casillas (o hacia el 40% de la alto si no hay fila).
+	box.size = box.get_combined_minimum_size()
+	var top: float = size.y * 0.36
+	if _telegraph.row_visible():
+		top = _telegraph.row_rect().end.y + 8.0
+	box.position = Vector2((size.x - box.size.x) * 0.5, top)
+	box.pivot_offset = Vector2(box.size.x * 0.5, 0.0)
+	mul.pivot_offset = mul.size * 0.5
+	fx.modulate.a = 0.0
+	veil.modulate.a = 0.0
+	mul.scale = Vector2(0.3, 0.3)
+	_result_tween = create_tween().set_ignore_time_scale(true)
+	var fade_out: float = minf(ROUND_RESULT_FADE, hold * 0.4)
+	_result_tween.tween_property(fx, "modulate:a", 1.0, 0.12)
+	_result_tween.parallel().tween_property(veil, "modulate:a", 1.0, 0.12)
+	_result_tween.parallel().tween_property(mul, "scale", Vector2.ONE, 0.32) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_result_tween.chain().tween_interval(maxf(hold - 0.12 - fade_out, 0.0))
+	_result_tween.chain().tween_property(fx, "modulate:a", 0.0, fade_out)
+	_result_tween.parallel().tween_property(veil, "modulate:a", 0.0, fade_out)
+	_result_tween.tween_callback(_clear_result)
+	# Entra por debajo de la fila pero por encima del arco: se mueve tras crear la fila.
+	move_child(fx, _telegraph.get_index())
+	_update_badges()
+
+
+func _result_label(text: String, font_size: int, color: Color, title: bool) -> Label:
+	var l: Label = Label.new()
+	l.text = text
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if title:
+		l.add_theme_font_override("font", CombatStyle.title_font())
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", CombatStyle.OUTLINE)
+	l.add_theme_constant_override("outline_size", 14 if font_size > 60 else 8)
+	return l
+
+
+func _clear_result() -> void:
+	if _result_tween != null:
+		_result_tween.kill()
+		_result_tween = null
+	if is_instance_valid(_result_fx):
+		_result_fx.queue_free()
+	_result_fx = null
+	if is_instance_valid(_result_veil):
+		_result_veil.queue_free()
+	_result_veil = null
+
+
+## Para las pruebas: el cartel del resultado (null si no hay).
+func round_result_node() -> Control:
+	return _result_fx if is_instance_valid(_result_fx) else null
+
+
+## Para las pruebas: ¿el layout del arco es el de una ronda?
+func round_active() -> bool:
+	return _round
+
+
+## Multiplicador de daño de tu turno. 1.0 = sin insignia. Con otro valor, placas
+## "x1.5" pegadas a Cuerpo a cuerpo y a Hechizos del menú (o cerca del aro de
+## espadas en la cuadrícula de ataque y de la lista de hechizos).
+func set_multiplier(mult: float) -> void:
+	_mult = mult
+	_update_badges()
+
+
+## Para las pruebas: el multiplicador y las placas que se ven.
+func multiplier() -> float:
+	return _mult
+
+
+func visible_badges() -> Array[MultBadge]:
+	var out: Array[MultBadge] = []
+	for b: MultBadge in _badges:
+		if b.visible:
+			out.append(b)
+	return out
+
+
+## Coloca (o esconde) las placas según lo que muestra el arco.
+func _update_badges() -> void:
+	if _badges.is_empty():
+		return
+	var spots: Array[Vector2] = []
+	var on: bool = absf(_mult - 1.0) > 0.0001 and _arc.visible and not _ending and not _round
+	if on:
+		if not _grid_arc:
+			for deg: float in BADGE_MENU_DEGS:
+				spots.append(_badge_spot(deg))
+		elif _g_cells and not _g_neutral and (_g_rows == Rows.BOTTOM or _g_rows == Rows.BOTH):
+			spots.append(_badge_spot(BADGE_GRID_DEG))
+		elif not _g_cells and _list_kind == &"spell":
+			spots.append(_badge_spot(BADGE_GRID_DEG))
+	var k: float = ArcMenu.scale_for(size.x)
+	for i: int in _badges.size():
+		var b: MultBadge = _badges[i]
+		b.visible = i < spots.size()
+		if b.visible:
+			b.mult = _mult
+			b.place(spots[i], k)
+
+
+## Punto (local) en el borde de afuera del anillo de adentro, a `deg` grados.
+func _badge_spot(deg: float) -> Vector2:
+	var k: float = ArcMenu.scale_for(size.x)
+	var pivot: Vector2 = get_global_transform().affine_inverse() * (_arc.get_global_transform() * _arc.pivot())
+	return ArcMenu.polar(pivot, BADGE_R * k, deg, left_handed)
+
+
 # --- QTE de bloqueo -----------------------------------------------------------
 
 ## Empieza a llenar el sector del lado mostrado, del borde interior al exterior,
 ## en `windup` s (reloj real, como el impacto). La franja dorada marca los
 ## últimos `perfect_window` s.
-func block_telegraph(side: int, windup: float, perfect_window: float) -> void:
+##
+## `beat_index` = lugar del golpe en la ronda (marca su casilla en la fila del
+## centro); -1 = golpe fuera de la ronda (extra o suelto).
+func block_telegraph(side: int, windup: float, perfect_window: float, beat_index: int = -1) -> void:
+	_telegraph.begin_beat(beat_index, &"strike")
 	_end_block_fx()
 	_arc.set_selected(-1)
+	_bc_opening = false
 	_bc_side = side
 	_bc_start = Time.get_ticks_usec()
 	_bc_windup = maxf(windup, 0.01)
@@ -586,7 +793,10 @@ func block_telegraph(side: int, windup: float, perfect_window: float) -> void:
 ## Un toque en el bloqueo: aceptado = queda elegido; rechazado = el sector se
 ## oscurece con una X durante BLOCK_RETRY_LOCK.
 func block_press(side: int, accepted: bool) -> void:
-	var idx: int = _block_index(side)
+	_press_cell(_block_index(side), side, accepted)
+
+
+func _press_cell(idx: int, side: int, accepted: bool) -> void:
 	if accepted:
 		_arc.set_selected(idx)
 		return
@@ -623,6 +833,57 @@ func block_feedback(side: int, kind: StringName) -> void:
 	set_process(true)
 
 
+# --- Aperturas (la espada de la ronda) ------------------------------------------
+
+## La apertura de ese lado: su sector de espada (fila de abajo, celdas 3-5) se
+## llena del borde interior al exterior en naranja que se aviva, en `windup` s.
+## La franja dorada marca los últimos `window` s (cuando el toque acierta).
+func opening_telegraph(side: int, windup: float, window: float, beat_index: int = -1) -> void:
+	_telegraph.begin_beat(beat_index, &"opening", side)
+	_end_block_fx()
+	_arc.set_selected(-1)
+	_bc_opening = true
+	_bc_side = side
+	_bc_start = Time.get_ticks_usec()
+	_bc_windup = maxf(windup, 0.01)
+	_bc_window = clampf(window, 0.0, _bc_windup)
+	_push_charge()
+	set_process(true)
+
+
+## Un toque en la apertura: aceptado = queda elegido; rechazado = el sector se
+## oscurece con una X (como en el bloqueo).
+func opening_press(side: int, accepted: bool) -> void:
+	_press_cell(_cell_index(side + 3), side, accepted)
+
+
+## Resultado de la apertura (también si la ventana se cerró sin toque). Acierto:
+## destello naranja dorado y chispas en el sector. Fallo: parpadeo gris, sin
+## sacudida (no recibes daño). La casilla de la fila se tacha en verde o rojo.
+func opening_feedback(side: int, hit: bool) -> void:
+	_telegraph.resolve_opening(hit)
+	_stop_charge()
+	_unlock()
+	_arc.set_selected(-1)
+	_end_block_fx()
+	var idx: int = _cell_index(side + 3)
+	_fx_tween = create_tween().set_ignore_time_scale(true)
+	if hit:
+		_arc.set_flash(0.9, idx, OPENING_HIT_FLASH)
+		_arc.burst_entry(idx, OPENING_HIT_FLASH)
+		_fx_tween.tween_method(_arc.set_flash.bind(idx, OPENING_HIT_FLASH), 0.9, 0.0, OPENING_HIT_TIME) \
+				.set_ease(Tween.EASE_OUT)
+	else:
+		_fx_tween.tween_method(_fail_blink.bind(idx, OPENING_MISS_FLASH), 0.0, 1.0, FAIL_BLINK_TIME)
+	_fx_tween.chain().tween_callback(_end_block_fx)
+	set_process(true)
+
+
+## Para las pruebas: la carga que se ve es de una apertura (espada, naranja).
+func charge_is_opening() -> bool:
+	return _bc_side >= 0 and _bc_opening
+
+
 ## Para las pruebas: progreso de la carga (0..1; 0 si no hay).
 func block_charge() -> float:
 	if _bc_side < 0:
@@ -650,17 +911,25 @@ func block_fx_label() -> Label:
 
 
 func _block_index(side: int) -> int:
-	if not (_grid_arc and _arc.visible) or side < 0 or side > 2:
+	return _cell_index(side) if side >= 0 and side <= 2 else -1
+
+
+## Entrada del arco de la celda 0-5 (0-2 escudos de arriba, 3-5 espadas de abajo).
+func _cell_index(cell: int) -> int:
+	if not (_grid_arc and _arc.visible) or cell < 0 or cell > 5:
 		return -1
-	return _arc_map.find([&"cell", side])
+	return _arc_map.find([&"cell", cell])
 
 
 func _push_charge() -> void:
-	_arc.set_charge(_block_index(_bc_side), block_charge(), _bc_window / _bc_windup)
+	var idx: int = _cell_index(_bc_side + 3) if _bc_opening else _block_index(_bc_side)
+	var color: Color = CombatStyle.MELEE if _bc_opening else CombatStyle.BLOCK
+	_arc.set_charge(idx, block_charge(), _bc_window / _bc_windup, color)
 
 
 func _stop_charge() -> void:
 	_bc_side = -1
+	_bc_opening = false
 	_arc.clear_charge()
 
 
@@ -671,12 +940,17 @@ func _unlock() -> void:
 
 ## Lee Duel.BLOCK_RETRY_LOCK si existe (como _spell_travel); si no, 0.3 s.
 func _retry_lock() -> float:
+	return _duel_const("BLOCK_RETRY_LOCK", BLOCK_RETRY_LOCK_DEFAULT)
+
+
+## Una constante de Duel si existe; si no, `fallback` (DuelUI no depende de Duel).
+func _duel_const(const_name: String, fallback: float) -> float:
 	var duel: Script = load("res://combat/duel.gd") as Script
 	if duel != null:
 		var c: Dictionary = duel.get_script_constant_map()
-		if c.has("BLOCK_RETRY_LOCK"):
-			return float(c["BLOCK_RETRY_LOCK"])
-	return BLOCK_RETRY_LOCK_DEFAULT
+		if c.has(const_name):
+			return float(c[const_name])
+	return fallback
 
 
 func _fail_blink(u: float, idx: int, color: Color) -> void:
@@ -890,8 +1164,11 @@ func banner(text: String) -> void:
 		_end_hud_fade()
 		return
 	_ending = true
+	_round = false
 	_turn_banner.call("clear")
 	_telegraph.hide_row(true)
+	_clear_result()
+	_update_badges()
 	_end_arc_fade()
 	if _arc.visible:
 		_arc_fade = create_tween()
@@ -971,6 +1248,7 @@ func _end_arc_fade() -> void:
 
 
 func _on_visibility_changed() -> void:
+	_clear_result()
 	_turn_owner = &""
 	_turn_banner.call("clear")
 	if not visible:
@@ -1055,6 +1333,13 @@ func _build() -> void:
 	_hud_bars = _hud.overlay()
 	add_child(_hud_bars)
 
+	# Insignias del multiplicador: pegadas al arco, encima de él (ver _update_badges).
+	for n: int in 2:
+		var badge: MultBadge = MultBadge.new()
+		add_child(badge)
+		_badges.append(badge)
+	resized.connect(_update_badges)
+
 	# Fila de casillas del aviso: sobre el HUD y bajo los carteles (viñeta, final, turno).
 	_telegraph = TelegraphView.new()
 	_telegraph.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1082,6 +1367,7 @@ func apply_hand() -> void:
 	_hud.left_handed = left_handed
 	_dial.left_handed = left_handed
 	_layout_top()
+	_update_badges()
 
 
 ## El globo/narración va bajo el dial del rival. DuelUI ya vive dentro de la
