@@ -67,6 +67,18 @@ var _press_idx: int = -1
 ## Chispas: {p, v, t, rot, kind, color} (se dibujan en coordenadas locales).
 var _sparks: Array[Dictionary] = []
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+## Efectos del bloqueo (QTE): carga del sector (0..1, desde el borde interior),
+## fracción final que es la ventana perfecta, sector candado / elegido, destello
+## y desplazamiento del arco (sacudida). -1 = ninguno.
+var _charge_idx: int = -1
+var _charge: float = 0.0
+var _charge_win: float = 0.0
+var _lock_idx: int = -1
+var _sel_idx: int = -1
+var _flash_idx: int = -1
+var _flash_color: Color = Color.WHITE
+var _flash_a: float = 0.0
+var _fx_off: Vector2 = Vector2.ZERO
 
 
 func _init() -> void:
@@ -114,6 +126,54 @@ func set_entry_disabled(index: int, disabled: bool) -> void:
 func set_pulse(index: int) -> void:
 	_pulse = index if index < _entries.size() else -1
 	set_process(_pulse >= 0 or _fx_active())
+	queue_redraw()
+
+
+## Carga del sector: `frac` (0..1) de lleno desde el borde interior; `win_frac`
+## = parte final (ventana perfecta) que se marca en dorado.
+func set_charge(index: int, frac: float, win_frac: float) -> void:
+	_charge_idx = index if index < _entries.size() else -1
+	_charge = clampf(frac, 0.0, 1.0)
+	_charge_win = clampf(win_frac, 0.0, 1.0)
+	queue_redraw()
+
+
+func clear_charge() -> void:
+	set_charge(-1, 0.0, 0.0)
+
+
+## Sector oscurecido con una X (toque rechazado). -1 = ninguno.
+func set_locked(index: int) -> void:
+	_lock_idx = index if index < _entries.size() else -1
+	queue_redraw()
+
+
+## Sector con borde azul brillante (la elección actual). -1 = ninguno.
+func set_selected(index: int) -> void:
+	_sel_idx = index if index < _entries.size() else -1
+	queue_redraw()
+
+
+## Destello de color sobre un sector; `alpha` 0 lo apaga. Pensado para tween_method.
+func set_flash(alpha: float, index: int, color: Color) -> void:
+	_flash_idx = index if alpha > 0.0 and index < _entries.size() else -1
+	_flash_color = color
+	_flash_a = alpha
+	queue_redraw()
+
+
+## Desplazamiento de todo el arco (sacudida corta).
+func set_fx_offset(off: Vector2) -> void:
+	_fx_off = off
+	queue_redraw()
+
+
+func clear_block_fx() -> void:
+	_charge_idx = -1
+	_lock_idx = -1
+	_sel_idx = -1
+	_flash_idx = -1
+	_fx_off = Vector2.ZERO
 	queue_redraw()
 
 
@@ -351,7 +411,7 @@ func _draw() -> void:
 		if i == _press_idx:
 			sc *= press_scale(_press_t)
 		# Escala alrededor de P: los sectores se despliegan desde la esquina.
-		var base: Transform2D = Transform2D(0.0, Vector2(sc, sc), 0.0, p * (1.0 - sc))
+		var base: Transform2D = Transform2D(0.0, Vector2(sc, sc), 0.0, p * (1.0 - sc) + _fx_off)
 		draw_set_transform_matrix(base)
 		var color: Color = e.color
 		var disabled: bool = bool(e.get("disabled", false))
@@ -381,10 +441,81 @@ func _draw() -> void:
 			var gold: PackedVector2Array = _sector_points(e, OUTLINE_W + 1.0)
 			gold.append(gold[0])
 			draw_polyline(gold, Color(1.0, 0.85, 0.3, (0.35 + 0.6 * beat) * t), 4.0 + 3.0 * beat, true)
+		_draw_block_fx(i, e, t)
 		_draw_label(e, t, disabled, base)
 		_draw_icons(e, t, disabled, base)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	_draw_sparks()
+
+
+## Polígono de una banda del sector entre los radios r0 y r1 (px ya escalados).
+func _band_points(e: Dictionary, r0: float, r1: float, inset: float) -> PackedVector2Array:
+	var a0: float = float(e.a0)
+	var a1: float = float(e.a1)
+	var p: Vector2 = pivot()
+	var da_out: float = rad_to_deg(inset / maxf(r1, 1.0))
+	var da_in: float = rad_to_deg(inset / maxf(r0, 1.0))
+	var steps: int = maxi(2, ceili((a1 - a0) / STEP_DEG))
+	var pts: PackedVector2Array = PackedVector2Array()
+	for s: int in steps + 1:
+		pts.append(_polar(p, r1, lerpf(a0 + da_out, a1 - da_out, float(s) / steps)))
+	for s: int in steps + 1:
+		pts.append(_polar(p, r0, lerpf(a0 + da_in, a1 - da_in, 1.0 - float(s) / steps)))
+	return pts
+
+
+## Arco fino a radio r a lo largo del sector.
+func _arc_line(e: Dictionary, r: float, inset: float) -> PackedVector2Array:
+	var a0: float = float(e.a0) + rad_to_deg(inset / maxf(r, 1.0))
+	var a1: float = float(e.a1) - rad_to_deg(inset / maxf(r, 1.0))
+	var steps: int = maxi(2, ceili((a1 - a0) / STEP_DEG))
+	var pts: PackedVector2Array = PackedVector2Array()
+	for s: int in steps + 1:
+		pts.append(_polar(pivot(), r, lerpf(a0, a1, float(s) / steps)))
+	return pts
+
+
+## Efectos del QTE de bloqueo sobre el sector `i` (carga, candado, elegido, destello).
+func _draw_block_fx(i: int, e: Dictionary, t: float) -> void:
+	var k: float = _scale()
+	var ring: int = int(e.ring)
+	var r0: float = RING_IN[ring] * k
+	var r1: float = RING_OUT[ring] * k
+	var ins: float = OUTLINE_W * 0.5
+	if i == _charge_idx:
+		var dark: Color = CombatStyle.BLOCK.darkened(0.6)
+		dark.a = 0.85 * t
+		draw_colored_polygon(_sector_points(e, ins), dark)
+		var rf: float = lerpf(r0, r1, _charge)
+		if rf - r0 > 3.0:
+			var fill: Color = CombatStyle.BLOCK.lightened(0.1 + 0.5 * _charge)
+			fill.a = t
+			draw_colored_polygon(_band_points(e, r0 + ins, rf - ins * (1.0 if _charge < 1.0 else 0.0), ins), fill)
+			var edge: Color = Color(0.85, 0.93, 1.0, 0.8 * t)
+			draw_polyline(_arc_line(e, rf, ins + 2.0), edge, 3.0, true)
+		if _charge_win > 0.0:
+			var rw: float = lerpf(r0, r1, 1.0 - _charge_win)
+			var in_win: bool = _charge >= 1.0 - _charge_win
+			var band: Color = Color(1.0, 0.85, 0.3, (0.38 if in_win else 0.22) * t)
+			draw_colored_polygon(_band_points(e, rw, r1 - ins, ins), band)
+			var gold: Color = Color(1.0, 0.85, 0.3, t)
+			draw_polyline(_arc_line(e, rw, ins + 2.0), gold, 3.0, true)
+			draw_polyline(_arc_line(e, r1 - ins - 3.0, ins + 2.0), gold, 2.0, true)
+	if i == _sel_idx:
+		var sel: PackedVector2Array = _sector_points(e, OUTLINE_W + 1.0)
+		sel.append(sel[0])
+		draw_polyline(sel, Color(0.55, 0.82, 1.0, t), 5.0, true)
+	if i == _lock_idx:
+		draw_colored_polygon(_sector_points(e, ins), Color(0, 0, 0, 0.6 * t))
+		var c: Vector2 = _polar(pivot(), _mid_radius(e), (float(e.a0) + float(e.a1)) * 0.5)
+		var d: float = 15.0 * k
+		var grey: Color = Color(0.7, 0.7, 0.74, 0.65 * t)
+		for dir: Vector2 in [Vector2(1, 1), Vector2(1, -1)]:
+			draw_line(c - dir * d, c + dir * d, grey, 6.0, true)
+	if i == _flash_idx:
+		var fc: Color = _flash_color
+		fc.a = _flash_a * t
+		draw_colored_polygon(_sector_points(e, ins), fc)
 
 
 ## Chispas del toque: rombos y rayitas claras que se desvanecen.

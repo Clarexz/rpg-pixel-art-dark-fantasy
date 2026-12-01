@@ -68,6 +68,15 @@ const _TURN_BANNER: GDScript = preload("res://ui/combat/turn_banner.gd")
 const _END_BANNER: GDScript = preload("res://ui/combat/end_banner.gd")
 ## Fundido del arco al salir un cartel final.
 const ARC_FADE: float = 0.15
+## QTE de bloqueo: tiempos de los efectos (s) y sacudida del arco (px).
+const BLOCK_RETRY_LOCK_DEFAULT: float = 0.3
+const PERFECT_TEXT_TIME: float = 0.6
+const NORMAL_FLASH_TIME: float = 0.25
+const FAIL_BLINK_TIME: float = 0.35
+const ARC_SHAKE_PX: float = 6.0
+const ARC_SHAKE_TIME: float = 0.2
+const PERFECT_GOLD: Color = Color(1.0, 0.85, 0.3)
+const NORMAL_FLASH: Color = Color(0.72, 0.86, 1.0)
 
 ## Ajustes de controles (vibración y sacudida). Duel los pasa a `start`, pero no
 ## a DuelUI: si nadie lo asigna, se busca en los padres (`_settings` de Duel).
@@ -102,6 +111,17 @@ var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _turn_banner: Control
 var _end_banner: Control
 var _arc_fade: Tween
+## Carga del sector de bloqueo: lado, inicio (µs, reloj real), aviso (s) y
+## ventana perfecta (s). -1 = sin carga.
+var _bc_side: int = -1
+var _bc_start: int = 0
+var _bc_windup: float = 0.0
+var _bc_window: float = 0.0
+## Toque rechazado: lado y fin (µs).
+var _lock_side: int = -1
+var _lock_end: int = 0
+var _fx_tween: Tween
+var _fx_label: Label
 ## De quién es el turno que ya se anunció: &"player", &"rival" o &"" (ninguno).
 var _turn_owner: StringName = &""
 var _pending_turn: StringName = &""
@@ -291,6 +311,9 @@ func _reset_arc() -> void:
 	_hud.strip = false
 	_song.hide()
 	_end_arc_fade()
+	_stop_charge()
+	_unlock()
+	_arc.set_selected(-1)
 	_lock_until = Time.get_ticks_msec() + SWAP_LOCK_MS
 	_arc.left_handed = left_handed
 
@@ -460,6 +483,9 @@ func telegraph(side: int, windup: float, perfect_window: float, feint: bool = fa
 ## La finta cambia de lado sin reiniciar el aro.
 func retarget(side: int) -> void:
 	_telegraph.retarget(side)
+	if _bc_side >= 0:
+		_bc_side = side
+		_push_charge()
 
 
 ## Antes de un combo: muestra los lados en orden (1, 2, 3).
@@ -469,6 +495,173 @@ func preview(sides: Array[int]) -> void:
 
 func clear_telegraph() -> void:
 	_telegraph.stop()
+	_stop_charge()
+
+
+# --- QTE de bloqueo -----------------------------------------------------------
+
+## Empieza a llenar el sector del lado mostrado, del borde interior al exterior,
+## en `windup` s (reloj real, como el impacto). La franja dorada marca los
+## últimos `perfect_window` s.
+func block_telegraph(side: int, windup: float, perfect_window: float) -> void:
+	_end_block_fx()
+	_arc.set_selected(-1)
+	_bc_side = side
+	_bc_start = Time.get_ticks_usec()
+	_bc_windup = maxf(windup, 0.01)
+	_bc_window = clampf(perfect_window, 0.0, _bc_windup)
+	_push_charge()
+	set_process(true)
+
+
+## Un toque en el bloqueo: aceptado = queda elegido; rechazado = el sector se
+## oscurece con una X durante BLOCK_RETRY_LOCK.
+func block_press(side: int, accepted: bool) -> void:
+	var idx: int = _block_index(side)
+	if accepted:
+		_arc.set_selected(idx)
+		return
+	_lock_side = side
+	_lock_end = Time.get_ticks_usec() + int(_retry_lock() * 1_000_000.0)
+	_arc.set_locked(idx)
+	set_process(true)
+
+
+## Resultado del golpe: &"perfect", &"normal" o &"fail". Termina la carga.
+func block_feedback(side: int, kind: StringName) -> void:
+	_stop_charge()
+	_unlock()
+	_arc.set_selected(-1)
+	_end_block_fx()
+	var idx: int = _block_index(side)
+	_fx_tween = create_tween().set_ignore_time_scale(true)
+	match kind:
+		&"perfect":
+			_arc.set_flash(0.9, idx, PERFECT_GOLD)
+			_fx_tween.tween_method(_arc.set_flash.bind(idx, PERFECT_GOLD), 0.9, 0.0, PERFECT_TEXT_TIME) \
+					.set_ease(Tween.EASE_OUT)
+			_perfect_text(idx)
+		&"normal":
+			_arc.set_flash(0.85, idx, NORMAL_FLASH)
+			_fx_tween.tween_method(_arc.set_flash.bind(idx, NORMAL_FLASH), 0.85, 0.0, NORMAL_FLASH_TIME)
+		_:
+			var red: Color = Color(0.95, 0.12, 0.1)
+			_fx_tween.tween_method(_fail_blink.bind(idx, red), 0.0, 1.0, FAIL_BLINK_TIME)
+			_fx_tween.parallel().tween_method(_arc_shake_step, 0.0, 1.0, ARC_SHAKE_TIME)
+			shake(SHAKE_HIT)
+	_fx_tween.chain().tween_callback(_end_block_fx)
+	set_process(true)
+
+
+## Para las pruebas: progreso de la carga (0..1; 0 si no hay).
+func block_charge() -> float:
+	if _bc_side < 0:
+		return 0.0
+	return clampf(float(Time.get_ticks_usec() - _bc_start) / 1_000_000.0 / _bc_windup, 0.0, 1.0)
+
+
+## Para las pruebas: lado que se está cargando (-1 = ninguno).
+func block_charge_side() -> int:
+	return _bc_side
+
+
+## Para las pruebas: el sector de ese lado está bloqueado por un toque rechazado.
+func block_locked(side: int) -> bool:
+	return _lock_side == side and Time.get_ticks_usec() < _lock_end
+
+
+## Para las pruebas: hay un destello/texto/sacudida de block_feedback en marcha.
+func block_fx_active() -> bool:
+	return (_fx_tween != null and _fx_tween.is_valid()) or is_instance_valid(_fx_label)
+
+
+func block_fx_label() -> Label:
+	return _fx_label if is_instance_valid(_fx_label) else null
+
+
+func _block_index(side: int) -> int:
+	if not (_grid_arc and _arc.visible) or side < 0 or side > 2:
+		return -1
+	return _arc_map.find([&"cell", side])
+
+
+func _push_charge() -> void:
+	_arc.set_charge(_block_index(_bc_side), block_charge(), _bc_window / _bc_windup)
+
+
+func _stop_charge() -> void:
+	_bc_side = -1
+	_arc.clear_charge()
+
+
+func _unlock() -> void:
+	_lock_side = -1
+	_arc.set_locked(-1)
+
+
+## Lee Duel.BLOCK_RETRY_LOCK si existe (como _spell_travel); si no, 0.3 s.
+func _retry_lock() -> float:
+	var duel: Script = load("res://combat/duel.gd") as Script
+	if duel != null:
+		var c: Dictionary = duel.get_script_constant_map()
+		if c.has("BLOCK_RETRY_LOCK"):
+			return float(c["BLOCK_RETRY_LOCK"])
+	return BLOCK_RETRY_LOCK_DEFAULT
+
+
+func _fail_blink(u: float, idx: int, color: Color) -> void:
+	# Tres parpadeos que se apagan.
+	_arc.set_flash(0.7 * (1.0 - u) * (0.5 + 0.5 * sin(u * TAU * 3.0 - PI * 0.5)), idx, color)
+
+
+func _arc_shake_step(u: float) -> void:
+	var off: Vector2 = Vector2(_shake_rng.randf_range(-1.0, 1.0), _shake_rng.randf_range(-1.0, 1.0)) \
+			* ARC_SHAKE_PX * (1.0 - u)
+	_arc.set_fx_offset(off if u < 1.0 else Vector2.ZERO)
+
+
+## "¡PERFECTO!" grande y dorado con rebote, cerca del sector.
+func _perfect_text(idx: int) -> void:
+	var l: Label = Label.new()
+	l.text = "¡PERFECTO!"
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_override("font", CombatStyle.title_font())
+	l.add_theme_font_size_override("font_size", 56)
+	l.add_theme_color_override("font_color", PERFECT_GOLD)
+	l.add_theme_color_override("font_outline_color", CombatStyle.OUTLINE)
+	l.add_theme_constant_override("outline_size", 12)
+	add_child(l)
+	var sz: Vector2 = l.get_minimum_size()
+	l.size = sz
+	var at: Vector2 = size * 0.5
+	if idx >= 0:
+		at = get_global_transform().affine_inverse() * _arc.point_for(idx)
+	l.position = Vector2(clampf(at.x - sz.x * 0.5 - 90.0, 8.0, maxf(size.x - sz.x - 8.0, 8.0)), maxf(at.y - 150.0, 8.0))
+	l.pivot_offset = sz * 0.5
+	l.scale = Vector2(0.3, 0.3)
+	_fx_label = l
+	var tw: Tween = create_tween().set_ignore_time_scale(true)
+	tw.tween_property(l, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(PERFECT_TEXT_TIME - 0.25 - 0.15)
+	tw.tween_property(l, "modulate:a", 0.0, 0.15)
+	tw.tween_callback(l.queue_free)
+
+
+func _end_block_fx() -> void:
+	if _fx_tween != null:
+		_fx_tween.kill()
+		_fx_tween = null
+	_arc.set_flash(0.0, -1, Color.WHITE)
+	_arc.set_fx_offset(Vector2.ZERO)
+
+
+func _process(_delta: float) -> void:
+	if _bc_side >= 0:
+		_push_charge()
+	if _lock_side >= 0 and Time.get_ticks_usec() >= _lock_end:
+		_unlock()
+	if _bc_side < 0 and _lock_side < 0 and not block_fx_active():
+		set_process(false)
 
 
 ## Ilumina un botón un instante (para que se note qué tocaste).

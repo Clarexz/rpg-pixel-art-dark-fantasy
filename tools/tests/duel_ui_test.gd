@@ -79,6 +79,7 @@ func _run() -> void:
 	await _check_hud(ui, host)
 	await _check_rival(ui, host)
 	await _check_feedback(ui, host)
+	await _check_block_qte(ui, host)
 	await _check_banners(host)
 
 
@@ -591,6 +592,49 @@ func _check_feedback(ui: DuelUI, host: Control) -> void:
 
 
 ## Franjas de turno y carteles del final.
+## QTE de bloqueo: la carga del sector sube con el tiempo, el toque rechazado
+## bloquea ~0.3 s y cada tipo de feedback crea su efecto y lo limpia.
+func _check_block_qte(ui: DuelUI, host: Control) -> void:
+	ui.left_handed = false
+	ui.apply_hand()
+	ui.show_grid(DuelUI.Rows.TOP, false, false)
+	await _wait(0.4)
+	_check(ui.block_charge() == 0.0 and ui.block_charge_side() == -1, "qte: sin telegraph ya hay carga")
+	ui.block_telegraph(2, 1.0, 0.25)
+	var c0: float = ui.block_charge()
+	await _wait(0.3)
+	var c1: float = ui.block_charge()
+	await _wait(0.3)
+	var c2: float = ui.block_charge()
+	_check(c0 < c1 and c1 < c2 and c2 < 1.0, "qte: la carga no sube (%f %f %f)" % [c0, c1, c2])
+	_check(ui.block_charge_side() == 2, "qte: lado de la carga")
+	ui.retarget(0)
+	_check(ui.block_charge_side() == 0 and ui.block_charge() >= c2, "qte: retarget perdió el progreso")
+	ui.block_press(0, true)
+	_check(not ui.block_locked(0), "qte: un toque aceptado no debe bloquear")
+	ui.block_press(1, false)
+	_check(ui.block_locked(1) and not ui.block_locked(0), "qte: el toque rechazado no bloquea")
+	await _wait(0.15)
+	_check(ui.block_locked(1), "qte: el candado se soltó antes de tiempo")
+	await _wait(0.25)
+	_check(not ui.block_locked(1), "qte: el candado no se liberó a los 0.3 s")
+	ui.clear_telegraph()
+	_check(ui.block_charge() == 0.0 and ui.block_charge_side() == -1, "qte: clear_telegraph no detuvo la carga")
+	for kind: StringName in [&"perfect", &"normal", &"fail"]:
+		ui.block_telegraph(1, 1.0, 0.25)
+		Engine.time_scale = 0.05  # el efecto debe verse aunque Duel congele el tiempo
+		ui.block_feedback(1, kind)
+		_check(ui.block_charge_side() == -1, "qte: %s no terminó la carga" % kind)
+		_check(ui.block_fx_active(), "qte: %s no creó su efecto" % kind)
+		_check((ui.block_fx_label() != null) == (kind == &"perfect"), "qte: %s texto ¡PERFECTO! incorrecto" % kind)
+		await get_tree().create_timer(0.1, true, false, true).timeout
+		Engine.time_scale = 1.0
+		await _wait(0.75)
+		_check(not ui.block_fx_active(), "qte: %s no limpió su efecto" % kind)
+		_check(ui.arc_menu().position == Vector2.ZERO, "qte: %s dejó el arco movido" % kind)
+	ui.show_menu("difícil")
+
+
 func _check_banners(host: Control) -> void:
 	var ui: DuelUI = DuelUI.new()
 	host.add_child(ui)
