@@ -52,6 +52,22 @@ const PROMPT_W: float = 440.0
 const PROMPT_GAP: float = 12.0
 const PROMPT_SIZE: int = 22
 const PROMPT_EDGE: float = 8.0
+## Números flotantes: tamaño del número y del resto del texto.
+const FLOAT_NUM_SIZE: int = 44
+const FLOAT_WORD_SIZE: int = 26
+const FLOAT_TIME: float = 0.8
+const FLOAT_RISE: float = 60.0
+## Sacudida de pantalla: duración y amplitud (UI-units) al pegar / al ser golpeado.
+const SHAKE_TIME: float = 0.15
+const SHAKE_HIT: float = 6.0
+const SHAKE_HURT: float = 9.0
+## Metros que mueve h_offset/v_offset de la cámara 3D por cada px de sacudida.
+const CAM_UNITS_PER_PX: float = 0.004
+const _VIGNETTE: GDScript = preload("res://ui/combat/hit_vignette.gd")
+
+## Ajustes de controles (vibración y sacudida). Duel los pasa a `start`, pero no
+## a DuelUI: si nadie lo asigna, se busca en los padres (`_settings` de Duel).
+var settings: ControlSettings
 
 var left_handed: bool = false
 
@@ -66,6 +82,18 @@ var _song: SongDisplay
 var _arc: ArcMenu
 var _telegraph: TelegraphView
 var _flash: ColorRect
+var _vignette: Control
+var _rival_hp: int = 0
+var _rival_seen: bool = false
+var _my_hp: int = 0
+var _my_seen: bool = false
+var _num_re: RegEx
+var _shake_tween: Tween
+var _shake_cam: Camera3D
+var _shake_cam_base: Vector2 = Vector2.ZERO
+var _shake_pos: Vector2 = Vector2.ZERO
+var _shaking: bool = false
+var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _banner: Label
 var _lock_until: int = 0
 ## Qué evento emite cada entrada de _arc ([kind, value]); vacío = menú principal.
@@ -89,12 +117,25 @@ func _ready() -> void:
 # --- API que usa Duel -------------------------------------------------------
 
 func set_rival(rival_name: String, hp: int, max_hp: int) -> void:
+	var hit: bool = _rival_seen and rival_name == _rival_name and hp < _rival_hp
 	_rival_name = rival_name
+	_rival_hp = hp
+	_rival_seen = true
 	_dial.set_rival(rival_name, hp, max_hp)
+	if hit:
+		shake(SHAKE_HIT)
+		_pulse(0.4)
 
 
 func set_stats(hp: int, max_hp: int, pa: int, max_pa: int, pm: int, max_pm: int) -> void:
+	var hurt: bool = _my_seen and hp < _my_hp
+	_my_hp = hp
+	_my_seen = true
 	_hud.set_stats(hp, max_hp, pa, max_pa, pm, max_pm)
+	if hurt:
+		_vignette.call("pulse")
+		shake(SHAKE_HURT)
+		_pulse(0.8)
 
 
 ## Para las pruebas: el HUD del jugador (integrado al arco).
@@ -373,23 +414,131 @@ func mark(kind: StringName, value: int, color: Color = Color.WHITE) -> void:
 		_arc.mark_entry(idx, color)
 
 
-## Texto que sube y se desvanece, a la altura del lado indicado (0..2).
+## Texto que sube y se desvanece, a la altura del lado indicado (0..2). El número
+## va grande (Cinzel 44) y las palabras alrededor más chicas (26). Aparece con
+## rebote (escala 1.4 a 1), sube FLOAT_RISE px y se apaga solo en ~0.8 s.
 func float_text(text: String, color: Color, side: int = 1) -> void:
-	var l: Label = Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", 40)
-	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 10)
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(l)
-	l.reset_size()
-	var x: float = size.x * [0.27, 0.5, 0.73][clampi(side, 0, 2)] - l.size.x * 0.5
-	l.position = Vector2(clampf(x, 8.0, size.x - l.size.x - 8.0), size.y * 0.36)
-	var tween: Tween = create_tween().set_parallel()
-	tween.tween_property(l, "position:y", l.position.y - 110.0, 0.9).set_ease(Tween.EASE_OUT)
-	tween.tween_property(l, "modulate:a", 0.0, 0.9).set_delay(0.4)
-	tween.chain().tween_callback(l.queue_free)
+	var box: HBoxContainer = HBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 6)
+	for part: Array in _float_parts(text):
+		var l: Label = Label.new()
+		l.text = part[0]
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		CombatStyle.style_title_label(l, part[1], 12 if part[1] >= FLOAT_NUM_SIZE else 8)
+		l.add_theme_color_override("font_color", color)
+		box.add_child(l)
+	add_child(box)
+	box.size = box.get_combined_minimum_size()
+	box.pivot_offset = box.size * 0.5
+	var x: float = size.x * [0.27, 0.5, 0.73][clampi(side, 0, 2)] - box.size.x * 0.5
+	box.position = Vector2(clampf(x, 8.0, maxf(8.0, size.x - box.size.x - 8.0)), size.y * 0.40 - box.size.y * 0.5)
+	box.scale = Vector2(1.4, 1.4)
+	var tween: Tween = box.create_tween().set_parallel()
+	tween.tween_property(box, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(box, "position:y", box.position.y - FLOAT_RISE, FLOAT_TIME).set_ease(Tween.EASE_OUT)
+	tween.tween_property(box, "modulate:a", 0.0, FLOAT_TIME * 0.5).set_delay(FLOAT_TIME * 0.5)
+	tween.chain().tween_callback(box.queue_free)
+
+
+## Parte el texto en [texto, tamaño]: el primer número grande, lo demás chico.
+## Sin número, todo va en un solo tamaño intermedio.
+func _float_parts(text: String) -> Array[Array]:
+	if _num_re == null:
+		_num_re = RegEx.new()
+		_num_re.compile("[+\\-x×]?\\d+(?:[.,]\\d+)?")
+	var m: RegExMatch = _num_re.search(text)
+	var parts: Array[Array] = []
+	if m == null:
+		parts.append([text, 32])
+		return parts
+	var pre: String = text.substr(0, m.get_start()).strip_edges()
+	var post: String = text.substr(m.get_end()).strip_edges()
+	if not pre.is_empty():
+		parts.append([pre, FLOAT_WORD_SIZE])
+	parts.append([m.get_string(), FLOAT_NUM_SIZE])
+	if not post.is_empty():
+		parts.append([post, FLOAT_WORD_SIZE])
+	return parts
+
+
+## Ajustes: el asignado o, si no, el `_settings` de algún padre (el de Duel).
+func _settings_ref() -> ControlSettings:
+	if settings != null:
+		return settings
+	var n: Node = get_parent()
+	while n != null:
+		var s: Variant = n.get("_settings")
+		if s is ControlSettings:
+			settings = s
+			return settings
+		n = n.get_parent()
+	return null
+
+
+func _pulse(strength: float) -> void:
+	var st: ControlSettings = _settings_ref()
+	if st != null:
+		st.pulse(strength)
+
+
+## Sacudida de pantalla de SHAKE_TIME s con amplitud decreciente (`amp` en
+## UI-units). Mueve la cámara 3D activa (h_offset/v_offset) y, si no hay,
+## el propio DuelUI. Solo si settings.screen_shake (sin ajustes: activa).
+func shake(amp: float) -> void:
+	var st: ControlSettings = _settings_ref()
+	if st != null and not st.screen_shake:
+		return
+	_end_shake()
+	_shake_cam = get_viewport().get_camera_3d() if is_inside_tree() else null
+	if _shake_cam != null:
+		_shake_cam_base = Vector2(_shake_cam.h_offset, _shake_cam.v_offset)
+	else:
+		_shake_pos = position
+	_shaking = true
+	_shake_tween = create_tween()
+	_shake_tween.tween_method(_shake_step.bind(amp), 0.0, 1.0, SHAKE_TIME)
+	_shake_tween.tween_callback(_end_shake)
+
+
+func _shake_step(u: float, amp: float) -> void:
+	var off: Vector2 = Vector2(_shake_rng.randf_range(-1.0, 1.0), _shake_rng.randf_range(-1.0, 1.0)) * amp * (1.0 - u)
+	if _shake_cam != null and is_instance_valid(_shake_cam):
+		_shake_cam.h_offset = _shake_cam_base.x + off.x * CAM_UNITS_PER_PX
+		_shake_cam.v_offset = _shake_cam_base.y + off.y * CAM_UNITS_PER_PX
+	else:
+		position = _shake_pos + off
+
+
+## Deja la cámara (o el DuelUI) donde estaba.
+func _end_shake() -> void:
+	if _shake_tween:
+		_shake_tween.kill()
+		_shake_tween = null
+	if not _shaking:
+		return
+	_shaking = false
+	if _shake_cam != null and is_instance_valid(_shake_cam):
+		_shake_cam.h_offset = _shake_cam_base.x
+		_shake_cam.v_offset = _shake_cam_base.y
+	else:
+		position = _shake_pos
+	_shake_cam = null
+
+
+func _exit_tree() -> void:
+	_end_shake()
+
+
+## Para las pruebas: ¿hay una sacudida en curso?
+func is_shaking() -> bool:
+	return _shaking
+
+
+## Para las pruebas: la viñeta roja de golpe recibido.
+func vignette() -> Control:
+	return _vignette
 
 
 func flash(color: Color, strength: float = 0.35) -> void:
@@ -480,6 +629,9 @@ func _build() -> void:
 	_arc.hide()
 	_arc.pressed.connect(_on_arc_pressed)
 	add_child(_arc)
+
+	_vignette = _VIGNETTE.new()
+	add_child(_vignette)
 
 	_flash = ColorRect.new()
 	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)

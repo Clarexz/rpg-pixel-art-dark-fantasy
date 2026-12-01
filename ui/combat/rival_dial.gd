@@ -27,6 +27,9 @@ const NAME_SIZE_MAX: int = 24
 const NAME_SIZE_MIN: int = 16
 const STEP_DEG: float = 3.0
 const HP_FLASH_TIME: float = 0.35
+## Estela de la vida perdida: se queda en blanco y luego se encoge al valor nuevo.
+const TRAIL_HOLD: float = 0.35
+const TRAIL_SHRINK: float = 0.3
 ## Espacio entre la base y el globo de diálogo (para DuelUI).
 const BUBBLE_GAP: float = 72.0
 ## Lectura de la piedra: tamaño, separación de la base y margen a la orilla.
@@ -65,6 +68,11 @@ var _hp: int = 1
 var _max_hp: int = 1
 var _started: bool = false
 var _hp_flash: float = 0.0
+## Estela: PV (en unidades de vida) hasta donde llega lo recién perdido.
+var _trail_hp: float = 1.0
+var _trail_wait: float = 0.0
+var _trail_from: float = 1.0
+var _trail_t: float = 0.0
 
 
 func _init() -> void:
@@ -122,12 +130,20 @@ func _sector(r0: float, r1: float, a0: float, a1: float) -> PackedVector2Array:
 # --- Datos -------------------------------------------------------------------
 
 func set_rival(rival_name: String, hp: int, max_hp: int) -> void:
-	if _started and hp < _hp:
+	var same: bool = rival_name == _name
+	if _started and same and hp < _hp:
 		_hp_flash = 1.0
+		if _trail_hp < _hp:
+			_trail_hp = float(_hp)  # un golpe nuevo con la estela a medias: parte de la vida anterior
+		_trail_wait = TRAIL_HOLD
+		_trail_t = 0.0
 		set_process(true)
+	elif _trail_hp < hp or not same or not _started:
+		_trail_hp = float(hp)
 	_started = true
 	_hp = hp
 	_max_hp = maxi(max_hp, 1)
+	_trail_hp = clampf(_trail_hp, float(_hp), float(_max_hp))
 	if rival_name != _name:
 		_name = rival_name
 		_fit_name()
@@ -142,6 +158,11 @@ func max_hp_value() -> int:
 	return _max_hp
 
 
+## Hasta dónde llega la estela blanca (en PV). Igual a hp_value() cuando no hay estela.
+func trail_value() -> float:
+	return _trail_hp
+
+
 ## Renglones del nombre ya ajustados (mayúsculas, quizá recortados con "…").
 func name_lines() -> PackedStringArray:
 	return _lines
@@ -153,8 +174,19 @@ func name_font_size() -> int:
 
 func _process(delta: float) -> void:
 	_hp_flash = maxf(_hp_flash - delta / HP_FLASH_TIME, 0.0)
+	if _trail_hp > float(_hp):
+		if _trail_wait > 0.0:
+			_trail_wait -= delta
+			if _trail_wait <= 0.0:
+				_trail_from = _trail_hp
+				_trail_t = 0.0
+		else:
+			_trail_t += delta / TRAIL_SHRINK
+			_trail_hp = lerpf(_trail_from, float(_hp), clampf(_trail_t, 0.0, 1.0))
+			if _trail_t >= 1.0:
+				_trail_hp = float(_hp)
 	queue_redraw()
-	if _hp_flash <= 0.0:
+	if _hp_flash <= 0.0 and _trail_hp <= float(_hp):
 		set_process(false)
 
 
@@ -241,6 +273,10 @@ func _draw() -> void:
 	var back: PackedVector2Array = _sector(HP_R0 * k, HP_R1 * k, HP_A0, HP_A1)
 	draw_colored_polygon(back, COLOR_HP.darkened(0.72))
 	var frac: float = clampf(float(_hp) / float(_max_hp), 0.0, 1.0)
+	var trail: float = clampf(_trail_hp / float(_max_hp), 0.0, 1.0)
+	if trail > frac:
+		var span: float = HP_A1 - HP_A0
+		draw_colored_polygon(_sector(HP_R0 * k, HP_R1 * k, HP_A1 - span * trail, HP_A1 - span * frac), Color(1, 1, 1, 0.92))
 	if frac > 0.0:
 		var fill: PackedVector2Array = _sector(HP_R0 * k, HP_R1 * k, HP_A1 - (HP_A1 - HP_A0) * frac, HP_A1)
 		draw_colored_polygon(fill, COLOR_HP.lerp(Color.WHITE, _hp_flash))

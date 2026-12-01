@@ -17,6 +17,7 @@ const ROWS: Array = [
 	["left_handed", "Modo zurdo (botones a la izquierda)"],
 	["tank_turn_speed", "Velocidad de giro (una mano)", 60.0, 300.0, 5.0],
 	["show_song_hints", "Mostrar las notas de los hechizos"],
+	["screen_shake", "Sacudir pantalla"],
 	["look_sensitivity", "Sensibilidad al mirar", 0.05, 1.0, 0.01],
 	["vertical_ratio", "Sensibilidad vertical (x)", 0.2, 2.0, 0.05],
 	["invert_y", "Invertir eje vertical"],

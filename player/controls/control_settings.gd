@@ -47,6 +47,8 @@ const MODE_TWIN: int = 2  ## Dos pulgares, como v0.1.0.
 @export_group("Combate")
 ## Mostrar qué botones tocar en las canciones de los hechizos (modo aprendizaje).
 @export var show_song_hints: bool = true
+## Sacudir la pantalla cuando golpeas al rival o te golpean.
+@export var screen_shake: bool = true
 
 @export_group("Vibración")
 @export var haptics_enabled: bool = true

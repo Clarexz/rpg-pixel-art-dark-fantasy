@@ -30,6 +30,13 @@ const RING_DELAY: float = 0.05
 const PRESS_TIME: float = 0.15
 const MARK_TIME: float = 0.25
 const START_SCALE: float = 0.85
+## Al tocar, el sector se "hunde" hacia el pivote y vuelve con un rebote corto.
+const PRESS_SCALE: float = 0.94
+const REBOUND_TIME: float = 0.14
+## Chispas del toque: cantidad, vida (s) y rapidez inicial (px/s, mín y máx).
+const SPARK_COUNT: int = 7
+const SPARK_LIFE: float = 0.25
+const SPARK_SPEED: Vector2 = Vector2(150.0, 290.0)
 const RUNE_SIZE: float = 60.0
 const FONT_MAX: int = 34
 const FONT_MIN: int = 18
@@ -54,6 +61,12 @@ var _marked: int = -1
 var _pulse: int = -1
 var _pulse_t: float = 0.0
 var _mark_color: Color = Color.WHITE
+## Animación del toque: tiempo desde que se tocó (-1 = ninguna) y su sector.
+var _press_t: float = -1.0
+var _press_idx: int = -1
+## Chispas: {p, v, t, rot, kind, color} (se dibujan en coordenadas locales).
+var _sparks: Array[Dictionary] = []
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _init() -> void:
@@ -72,6 +85,9 @@ func set_entries(entries: Array[Dictionary], animate: bool = true) -> void:
 	_entries = entries
 	_pressed = -1
 	_marked = -1
+	_press_t = -1.0
+	_press_idx = -1
+	_sparks.clear()
 	set_pulse(-1)
 	if _tween:
 		_tween.kill()
@@ -97,7 +113,7 @@ func set_entry_disabled(index: int, disabled: bool) -> void:
 ## Hace latir un borde dorado en una entrada (-1 = ninguna).
 func set_pulse(index: int) -> void:
 	_pulse = index if index < _entries.size() else -1
-	set_process(_pulse >= 0)
+	set_process(_pulse >= 0 or _fx_active())
 	queue_redraw()
 
 
@@ -105,9 +121,61 @@ func pulse_index() -> int:
 	return _pulse
 
 
+func _fx_active() -> bool:
+	return _press_t >= 0.0 or not _sparks.is_empty()
+
+
+## Para las pruebas: ¿hay animación de toque o chispas en curso?
+func fx_active() -> bool:
+	return _fx_active()
+
+
+## Para las pruebas: cuántas chispas hay vivas.
+func spark_count() -> int:
+	return _sparks.size()
+
+
 func _process(delta: float) -> void:
 	_pulse_t += delta
+	if _press_t >= 0.0:
+		_press_t += delta
+		if _press_t >= PRESS_TIME + REBOUND_TIME:
+			_press_t = -1.0
+			_press_idx = -1
+	var i: int = _sparks.size() - 1
+	while i >= 0:
+		var sp: Dictionary = _sparks[i]
+		sp.t = float(sp.t) + delta
+		if float(sp.t) >= SPARK_LIFE:
+			_sparks.remove_at(i)
+		else:
+			sp.p = Vector2(sp.p) + Vector2(sp.v) * delta
+			sp.v = Vector2(sp.v) * maxf(0.0, 1.0 - 5.0 * delta)
+		i -= 1
 	queue_redraw()
+	if _pulse < 0 and not _fx_active():
+		set_process(false)
+
+
+## Escala del sector tocado `t` segundos después del toque: baja a PRESS_SCALE
+## durante PRESS_TIME y vuelve con un rebote (TRANS_BACK) en REBOUND_TIME.
+static func press_scale(t: float) -> float:
+	if t < 0.0:
+		return 1.0
+	if t < PRESS_TIME:
+		return lerpf(1.0, PRESS_SCALE, sin(t / PRESS_TIME * PI * 0.5))
+	var u: float = clampf((t - PRESS_TIME) / REBOUND_TIME, 0.0, 1.0) - 1.0
+	var back: float = 1.0 + 3.0 * u * u * u + 2.0 * u * u  # ease-out back, sobrepaso ~1.7%
+	return lerpf(PRESS_SCALE, 1.0, back)
+
+
+func _spawn_sparks(at: Vector2, color: Color) -> void:
+	var light: Color = color.lightened(0.6)
+	light.a = 1.0
+	for n: int in SPARK_COUNT:
+		var a: float = _rng.randf() * TAU
+		var v: Vector2 = Vector2.from_angle(a) * _rng.randf_range(SPARK_SPEED.x, SPARK_SPEED.y)
+		_sparks.append({"p": at, "v": v, "t": 0.0, "rot": a, "kind": n % 2, "color": light})
 
 
 ## Resalta una entrada un instante (aclarada, con el tinte de `color`).
@@ -193,6 +261,10 @@ func _gui_input(event: InputEvent) -> void:
 	if i < 0 or bool(_entries[i].get("disabled", false)):
 		return
 	_pressed = i
+	_press_t = 0.0
+	_press_idx = i
+	_spawn_sparks(pos, Color(_entries[i].color))
+	set_process(true)
 	queue_redraw()
 	get_tree().create_timer(PRESS_TIME).timeout.connect(_release_press.bind(i))
 	pressed.emit(i)
@@ -276,6 +348,8 @@ func _draw() -> void:
 		if t <= 0.0:
 			continue
 		var sc: float = lerpf(START_SCALE, 1.0, t)
+		if i == _press_idx:
+			sc *= press_scale(_press_t)
 		# Escala alrededor de P: los sectores se despliegan desde la esquina.
 		var base: Transform2D = Transform2D(0.0, Vector2(sc, sc), 0.0, p * (1.0 - sc))
 		draw_set_transform_matrix(base)
@@ -310,6 +384,23 @@ func _draw() -> void:
 		_draw_label(e, t, disabled, base)
 		_draw_icons(e, t, disabled, base)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+	_draw_sparks()
+
+
+## Chispas del toque: rombos y rayitas claras que se desvanecen.
+func _draw_sparks() -> void:
+	for sp: Dictionary in _sparks:
+		var life: float = 1.0 - float(sp.t) / SPARK_LIFE
+		var col: Color = sp.color
+		col.a = life
+		var c: Vector2 = sp.p
+		var dir: Vector2 = Vector2.from_angle(float(sp.rot))
+		var s: float = 3.0 + 6.0 * life
+		if int(sp.kind) == 0:
+			var perp: Vector2 = dir.orthogonal()
+			draw_colored_polygon(PackedVector2Array([c + dir * s * 1.3, c + perp * s * 0.6, c - dir * s * 1.3, c - perp * s * 0.6]), col)
+		else:
+			draw_line(c - dir * s * 1.2, c + dir * s * 1.2, col, 3.0)
 
 
 ## Texto girado a lo largo del arco (tangente), nunca de cabeza.

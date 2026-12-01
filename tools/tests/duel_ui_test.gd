@@ -76,6 +76,7 @@ func _run() -> void:
 	await _check_song(ui, host)
 	await _check_hud(ui, host)
 	await _check_rival(ui, host)
+	await _check_feedback(ui, host)
 
 
 ## Hechizos e items en el arco: reparto por anillos, apagados, toque y Volver.
@@ -282,7 +283,7 @@ func _check_hud(ui: DuelUI, host: Control) -> void:
 	_check(ui.player_hud().pip_count(&"pm") == 12 and ui.player_hud().lit_count(&"pm") == 7, "pips de PM mal")
 	_check(ui.player_hud().hp_value() == 60, "el HUD no guardó los PV")
 	ui.set_stats(40, 100, 1, 9, 7, 12)
-	await _wait(0.5)  # las animaciones de gasto/destello terminan solas
+	await _wait(0.8)  # la cascada, el destello y la estela terminan solos
 	_check(ui.player_hud().lit_count(&"pa") == 1, "el HUD no bajó los PA")
 	_check(not ui.player_hud().is_processing(), "el HUD sigue animando de más")
 
@@ -309,7 +310,7 @@ func _check_rival(ui: DuelUI, host: Control) -> void:
 	_check(d.hp_value() == 30 and d.max_hp_value() == 40, "set_rival no actualizó la vida")
 	ui.set_rival("Lobo", 12, 40)
 	_check(d.hp_value() == 12, "set_rival no bajó la vida")
-	await _wait(0.5)
+	await _wait(0.8)
 	_check(not d.is_processing(), "el dial sigue animando de más")
 	# Nombre: corto = 1 renglón; largo = 2; absurdo = recortado con "…".
 	_check(d.name_lines() == PackedStringArray(["LOBO"]), "nombre corto: %s" % d.name_lines())
@@ -437,6 +438,112 @@ func _check_hp_number(ui: DuelUI, host: Control) -> void:
 		await _wait(0.2)
 		var r2: Rect2 = hud.get_global_transform() * hud.number_rect()
 		_check(r2.is_equal_approx(r), "%s: el número de PV saltó entre menú y cuadrícula" % where)
+
+
+## Feedback de golpes y recursos: estelas, cascada de PA/PM, números flotantes,
+## sacudida, viñeta y chispas del toque.
+func _check_feedback(ui: DuelUI, host: Control) -> void:
+	ui.left_handed = false
+	ui.apply_hand()
+	ui.show_menu("fácil")
+	var st: ControlSettings = ControlSettings.new()
+	st.haptics_enabled = false
+	ui.settings = st
+	var d: RivalDial = ui.rival_dial()
+	var hud: PlayerHud = ui.player_hud()
+	await _wait(0.8)
+	# Rival: bajar la vida activa la estela, que termina en el valor nuevo.
+	ui.set_rival("Lobo", 40, 40)
+	await _wait(0.8)
+	_check(is_equal_approx(d.trail_value(), 40.0), "sin golpe no debería haber estela (%s)" % d.trail_value())
+	ui.set_rival("Lobo", 22, 40)
+	_check(d.trail_value() > 22.0 and d.is_processing(), "bajar la vida del rival no activó la estela")
+	_check(ui.is_shaking(), "pegarle al rival no sacudió la pantalla")
+	await _wait(0.2)
+	_check(is_equal_approx(d.trail_value(), 40.0), "la estela debería quedarse en blanco 0.35 s (%s)" % d.trail_value())
+	await _wait(0.8)
+	_check(is_equal_approx(d.trail_value(), 22.0), "la estela no terminó en el valor nuevo (%s)" % d.trail_value())
+	_check(not d.is_processing(), "el dial sigue procesando")
+	_check(not ui.is_shaking(), "la sacudida no terminó")
+	# Curar no deja estela.
+	ui.set_rival("Lobo", 30, 40)
+	_check(is_equal_approx(d.trail_value(), 30.0), "curar no debería dejar estela")
+	# Jugador: estela, viñeta y temblor del número.
+	ui.set_stats(30, 30, 4, 4, 5, 8)
+	await _wait(0.8)
+	ui.set_stats(12, 30, 4, 4, 5, 8)
+	_check(hud.trail_value() > 12.0 and hud.is_processing(), "te pegan: no se activó la estela de PV")
+	_check(ui.vignette().visible, "te pegan: no apareció la viñeta")
+	await _wait(0.25)
+	_check(ui.vignette().alpha() > 0.05, "la viñeta debería verse a mitad (%s)" % ui.vignette().alpha())
+	await _wait(0.9)
+	_check(is_equal_approx(hud.trail_value(), 12.0), "la estela de PV no terminó (%s)" % hud.trail_value())
+	_check(not ui.vignette().visible, "la viñeta no se apagó")
+	_check(not hud.is_processing(), "el HUD sigue procesando tras el golpe")
+	# PA: gastar apaga de último a primero; recuperar enciende de primero a último.
+	ui.set_stats(12, 30, 4, 4, 5, 8)
+	await _wait(0.5)
+	ui.set_stats(12, 30, 1, 4, 5, 8)
+	_check(hud.lit_count(&"pa") == 1 and hud.pips_busy(), "gastar PA: la cascada no empezó")
+	await _wait(0.8)
+	_check(hud.lit_count(&"pa") == 1 and not hud.pips_busy() and not hud.is_processing(), "gastar PA: no terminó bien la cascada")
+	ui.set_stats(12, 30, 3, 4, 5, 8)
+	_check(hud.lit_count(&"pa") == 3 and hud.pips_busy(), "recuperar PA: la cascada no empezó")
+	await _wait(0.8)
+	_check(hud.lit_count(&"pa") == 3 and not hud.pips_busy() and not hud.is_processing(), "recuperar PA: no terminó bien la cascada")
+	# float_text: crea un nodo que desaparece solo.
+	var before: int = ui.get_child_count()
+	ui.float_text("Fuego -8", Color.WHITE, 0)
+	ui.float_text("¡Lo resiste!", Color.WHITE, 2)
+	_check(ui.get_child_count() == before + 2, "float_text no creó los nodos")
+	await _wait(1.1)
+	_check(ui.get_child_count() == before, "float_text no se limpió solo")
+	# Sacudida: con screen_shake = false nada se mueve; con true, vuelve al sitio.
+	var pos0: Vector2 = ui.position
+	st.screen_shake = false
+	ui.set_rival("Lobo", 20, 40)
+	ui.set_stats(5, 30, 3, 4, 5, 8)
+	await _wait(0.07)
+	_check(not ui.is_shaking() and ui.position == pos0, "con screen_shake apagado la pantalla se movió")
+	st.screen_shake = true
+	ui.set_rival("Lobo", 10, 40)
+	_check(ui.is_shaking(), "con screen_shake encendido debería sacudir")
+	await _wait(0.07)
+	_check(ui.position != pos0, "la sacudida no movió el canvas")
+	await _wait(0.4)
+	_check(ui.position == pos0 and not ui.is_shaking(), "la sacudida no volvió a su sitio %s" % ui.position)
+	# Cámara 3D: se sacude y regresa a su offset.
+	var cam: Camera3D = Camera3D.new()
+	cam.h_offset = 0.25
+	host.add_child(cam)
+	cam.make_current()
+	ui.set_rival("Lobo", 5, 40)
+	await _wait(0.07)
+	_check(cam.h_offset != 0.25 or cam.v_offset != 0.0, "la sacudida no movió la cámara")
+	_check(ui.position == pos0, "con cámara no debería moverse el canvas")
+	await _wait(0.4)
+	_check(is_equal_approx(cam.h_offset, 0.25) and is_equal_approx(cam.v_offset, 0.0), "la cámara no volvió a su offset")
+	st.screen_shake = false
+	ui.set_rival("Lobo", 2, 40)
+	await _wait(0.07)
+	_check(is_equal_approx(cam.h_offset, 0.25) and is_equal_approx(cam.v_offset, 0.0), "screen_shake=false movió la cámara")
+	cam.queue_free()
+	# Chispas y hundimiento del sector tocado; no cambian el hit-test.
+	var arc: ArcMenu = ui.arc_menu()
+	ui.show_menu("fácil")
+	await _wait(0.6)
+	_events.clear()
+	await _tap(ui.menu_point(0))
+	_check(_events == [[&"menu", 0]], "tocar con efectos emitió %s" % [_events])
+	_check(arc.spark_count() == ArcMenu.SPARK_COUNT, "el toque no soltó %d chispas (%d)" % [ArcMenu.SPARK_COUNT, arc.spark_count()])
+	_check(is_equal_approx(ArcMenu.press_scale(0.0), 1.0) and ArcMenu.press_scale(ArcMenu.PRESS_TIME) < 0.95 and absf(ArcMenu.press_scale(1.0) - 1.0) < 0.001, "curva del hundimiento")
+	await _wait(0.5)
+	_check(not arc.fx_active() and arc.spark_count() == 0 and not arc.is_processing(), "las chispas no se apagaron solas")
+	_check(arc.pulse_index() == -1, "no debería latir nada")
+	# Todo en reposo.
+	await _wait(0.3)
+	for n: Node in [d, hud, arc]:
+		_check(not n.is_processing(), "%s sigue procesando" % n.name)
 
 
 ## Toca un punto global (como el pulgar): ScreenTouch abajo y arriba.
