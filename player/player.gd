@@ -14,7 +14,13 @@ signal scanned(target: Node3D)
 
 @export_group("Movimiento")
 @export var walk_speed: float = 4.5
-@export var sprint_speed: float = 7.5
+## Velocidad al correr (m/s). 6.5 = un 45% más que caminar, sin sentirse como un salto.
+@export var sprint_speed: float = 6.5
+## Segundos que hay que mantener el stick al fondo para empezar a correr
+## (así no corres por accidente al empujar fuerte un momento).
+@export var sprint_hold_time: float = 0.3
+## Aceleración de caminar a correr (m/s²). 4 = de walk_speed a sprint_speed en ~0.5 s.
+@export var run_accel_rate: float = 4.0
 ## Aceleración al caminar (m/s²). 18 = de 0 a walk_speed en ~0.25 s.
 @export var accel_rate: float = 18.0
 ## Frenado (m/s²), también al cambiar de dirección de golpe. 30 = de walk_speed a 0 en ~0.15 s.
@@ -92,6 +98,8 @@ var spawn_transform: Transform3D
 var steps_taken: int = 0
 
 var _grid_busy: bool = false
+## Segundos seguidos que lleva pedido el sprint (ver sprint_hold_time).
+var _sprint_held: float = 0.0
 ## Giro del stick de tanque suavizado (-1..1), con inercia.
 var _turn_smooth: float = 0.0
 ## Avance del paso en "pasos" (la parte entera cuenta los pasos dados).
@@ -255,7 +263,9 @@ func _physics_process(delta: float) -> void:
 	# hacia dónde mira el jugador. "Arriba" en el joystick = adelante (-Z).
 	var local: Vector3 = Vector3(move_input.x, 0.0, move_input.y)
 	var wish: Vector3 = global_basis * local
-	var speed: float = sprint_speed if sprinting else walk_speed
+	_sprint_held = _sprint_held + delta if sprinting else 0.0
+	var running: bool = sprinting and _sprint_held >= sprint_hold_time
+	var speed: float = sprint_speed if running else walk_speed
 	var target_vel: Vector3 = wish * speed
 	var horizontal: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	# Aceleración al empujar, frenado al soltar o al pedir la dirección contraria
@@ -263,6 +273,9 @@ func _physics_process(delta: float) -> void:
 	var rate: float = decel_rate
 	if wish.length_squared() > 0.0001 and horizontal.dot(target_vel) >= 0.0:
 		rate = accel_rate
+		# Pasar de caminar a correr es más lento que arrancar: el cuerpo "agarra vuelo".
+		if running and horizontal.length() >= walk_speed * 0.98:
+			rate = run_accel_rate
 	if not is_on_floor():
 		rate *= air_control
 	horizontal = horizontal.move_toward(target_vel, rate * delta)

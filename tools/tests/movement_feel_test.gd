@@ -64,6 +64,21 @@ func _run() -> void:
 	await _frames(30)
 	_check(absf(cam.position.y) < 0.001 and absf(cam.rotation.z) < 0.001, "la cámara no volvió a su sitio al parar")
 
+	# 3b) Correr: hay que mantener el sprint sprint_hold_time y la velocidad sube poco a poco.
+	print("Paso 3b: correr pide mantener el stick al fondo y agarra vuelo suave.")
+	_player.move_input = Vector2(0, -1)
+	_player.sprinting = true
+	await _frames(12)  # 0.2 s: todavía no corre
+	_check(_hspeed() <= _player.walk_speed + 0.05, "empezó a correr antes de sprint_hold_time (%.2f)" % _hspeed())
+	await _frames(30)  # 0.7 s: ya corre, pero aún no a tope
+	_check(_hspeed() > _player.walk_speed + 0.2 and _hspeed() < _player.sprint_speed - 0.2,
+			"el paso de caminar a correr no fue gradual (%.2f)" % _hspeed())
+	await _frames(25)  # sin esperar de más: corriendo se llega pronto a una pared
+	_check(absf(_hspeed() - _player.sprint_speed) < 0.1, "no llegó a sprint_speed (%.2f)" % _hspeed())
+	_player.sprinting = false
+	_player.move_input = Vector2.ZERO
+	await _frames(40)
+
 	# 4) Con head_bob apagado la cámara no se mueve, pero los pasos se cuentan.
 	_player.settings.head_bob = false
 	var steps_before: int = _player.steps_taken
