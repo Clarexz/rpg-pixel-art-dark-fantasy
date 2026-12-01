@@ -10,7 +10,7 @@ id = &"tajo"
 display_name = "Tajo"
 kind = 0
 hits = 1
-damage = 8
+damage = 10
 windup = Vector2(0.55, 0.9)
 
 [sub_resource type="Resource" id="m2"]
@@ -19,7 +19,7 @@ id = &"doble_tajo"
 display_name = "Doble tajo"
 kind = 1
 hits = 2
-damage = 7
+damage = 9
 windup = Vector2(0.45, 0.7)
 
 [sub_resource type="Resource" id="m3"]
@@ -28,18 +28,19 @@ id = &"frenesi"
 display_name = "Frenesí"
 kind = 1
 hits = 3
-damage = 6
+damage = 8
 windup = Vector2(0.4, 0.65)
 
 [resource]
 script = ExtResource("1")
 id = &"scavenger"
 display_name = "Carroñero"
-max_hp = 60
+max_hp = 45
 power = 85
 weakness = "Fuego"
 pattern = PackedStringArray("tajo", "doble_tajo", "tajo", "doble_tajo")
 pattern_low = PackedStringArray("doble_tajo", "frenesi")
+round_beats = 4
 loot = {"pocion": 0.5, "eter": 0.25}
 pixel_size = 0.036
 duel_distance = 3.6

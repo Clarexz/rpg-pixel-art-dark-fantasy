@@ -23,6 +23,8 @@ extends Resource
 ## Patrón cuando le queda menos de la mitad de vida ("se enoja").
 ## Vacío = sigue con el normal.
 @export var pattern_low: PackedStringArray = PackedStringArray()
+## Cuántos beats (golpes + aperturas) tiene su ronda de ataque.
+@export var round_beats: int = 4
 
 @export_group("Botín")
 ## Items que puede soltar al vencerlo: id de item -> probabilidad (0..1).

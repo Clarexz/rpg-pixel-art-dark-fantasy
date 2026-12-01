@@ -130,6 +130,8 @@ func _run() -> void:
 	await _tap(_ui.menu_point(1))
 	await _until(func() -> bool: return _duel.phase == &"spell_pick", 2.0)
 	var pm_before: int = _duel.pm
+	# La ronda perfecta del paso 5 duplica el Fuego: que no venza al lobo aquí.
+	_rival.hp = _rival.max_hp
 	rival_before = _rival.hp
 	await _tap(_ui.point_for(&"spell", 0))
 	for note: int in Duel.SPELLS[0].song:
@@ -174,22 +176,30 @@ func _run() -> void:
 	for i: int in 200:
 		guards[_duel._pick_guard()] += 1
 	_check(guards[0] > 120, "el lobo no cubre tu lado favorito tras 3 duelos (%s)" % str(guards))
+	# Y sus aperturas evitan ese lado (rara vez te deja abierto donde más pegas).
+	var opening_sides: Array[int] = [0, 0, 0]
+	for i: int in 200:
+		opening_sides[_duel._pick_opening_side()] += 1
+	_check(opening_sides[0] < 45 and opening_sides[1] > opening_sides[0] and opening_sides[2] > opening_sides[0],
+			"las aperturas del lobo no evitan tu lado favorito (%s)" % str(opening_sides))
 	hello = RivalDialogue.greeting(_rival.data, memory, _duel._tactics)
 	_check(hello.contains("la izquierda"), "el saludo no menciona tu lado favorito: %s" % hello)
 
 
-## Durante el turno del rival: bloquear cada golpe en el momento perfecto
-## (perfect = true) o no tocar nada.
+## Durante la ronda del rival: bloquear cada golpe en el momento perfecto y
+## golpear cada apertura a tiempo (perfect = true) o no tocar nada.
 func _block_rival_turn(perfect: bool) -> void:
 	await _until(func() -> bool: return _duel.phase == &"block", 5.0)
-	while _duel.phase in [&"rival", &"block", &"busy"]:
-		if _duel.phase == &"block" and perfect:
+	while _duel.phase in [&"rival", &"block", &"opening", &"busy"]:
+		if perfect and _duel.phase in [&"block", &"opening"]:
+			var in_block: bool = _duel.phase == &"block"
 			var side: int = _duel.telegraph_side
 			var wait: float = _duel.impact_at - 0.1 - Time.get_ticks_usec() / 1_000_000.0
 			if wait > 0.0:
 				await _seconds(wait)
-			await _tap(_ui.point_for(&"cell", side), 0.0)
-			await _until(func() -> bool: return _duel.phase != &"block", 2.0)
+			# Los golpes se bloquean arriba (celdas 0-2); las aperturas, abajo (3-5).
+			await _tap(_ui.point_for(&"cell", side if in_block else side + 3), 0.0)
+			await _until(func() -> bool: return _duel.phase != (&"block" if in_block else &"opening"), 2.0)
 		await _frames(1)
 
 

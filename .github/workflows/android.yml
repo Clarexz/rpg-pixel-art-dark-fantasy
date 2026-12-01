@@ -121,6 +121,9 @@ jobs:
       - name: Prueba de reglas de turno y bloqueo (terminar turno, reintento, hechizos)
         run: timeout 300 $GODOT --headless --path . res://tools/tests/turn_rules_test.tscn
 
+      - name: Prueba de la ronda del rival (beats, aperturas, multiplicador)
+        run: timeout 300 $GODOT --headless --path . res://tools/tests/round_test.tscn
+
       - name: Prueba de mundo y zonas (cargar y cambiar de zona)
         run: timeout 300 $GODOT --headless --path . res://tools/tests/zone_test.tscn
 

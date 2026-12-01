@@ -2,9 +2,10 @@ extends Node
 ## Prueba automática del combate real (fase 3, v0.5.0):
 ## 1) fichas de enemigos y sprites, 2) patrones (EnemyAI), 3) inventario y
 ## botín, 4) huir según la piedra, 5) un enemigo te ve, te persigue y te
-## alcanza, 6) duelo contra un enemigo común (combo, bomba, victoria, botín,
-## sin memoria), 7) gólem: golpe cargado, Trueno lo corta, y si no, pega
-## fuerte, 8) lobo: la finta cambia de lado y se puede bloquear perfecto.
+## alcanza, 6) duelo contra un enemigo común (rondas, bomba, victoria, botín,
+## sin memoria), 7) gólem: carga (el resto de la ronda son aperturas), Trueno
+## la corta, y si no, el golpe cargado abre la siguiente ronda y pega fuerte,
+## 8) lobo: la finta cambia de lado y se puede bloquear perfecto.
 ## Corre en CI con: godot --headless --path . res://tools/tests/combat_test.tscn
 
 const WORLD: PackedScene = preload("res://world/world.tscn")
@@ -62,6 +63,8 @@ func test_data() -> void:
 		for item: Variant in d.loot:
 			_check(Inventory.CATALOG.has(StringName(item)), "%s suelta un item desconocido: %s" % [d.id, item])
 	_check(WOLF.is_rival() and not SCAV.is_rival() and not GOLEM.is_rival(), "solo el lobo debe ser rival")
+	for d: EnemyData in [SCAV, GOLEM, WOLF]:
+		_check(d.round_beats >= 2, "%s: su ronda debería tener varios beats" % d.id)
 	var kinds: Dictionary = {}
 	for d: EnemyData in [SCAV, GOLEM, WOLF]:
 		for m: EnemyMove in d.moves:
@@ -141,7 +144,7 @@ func test_common_enemy_duel() -> void:
 	var inv: Inventory = _world.get("_inventory")
 	var registry: RivalRegistry = _world.get("_rivals")
 	# Empieza él (emboscada): recibir su golpe.
-	await _until(func() -> bool: return _duel.phase == &"menu", 8.0)
+	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
 	_check(_duel.hp < Duel.PLAYER_MAX_HP, "su primer golpe no hizo daño")
 	# Bomba: daño fijo, gasta el item.
 	var hp_before: int = scav.hp
@@ -151,11 +154,13 @@ func test_common_enemy_duel() -> void:
 	await _until(func() -> bool: return _duel.phase != &"items" and _duel.phase != &"busy", 3.0)
 	_check(hp_before - scav.hp == int(Inventory.CATALOG[&"bomba"].power), "la bomba no hizo su daño fijo (%d)" % (hp_before - scav.hp))
 	_check(inv.count(&"bomba") == 0, "la bomba no se gastó")
-	# Su segundo movimiento es un combo de 2: sin bloquear, dos golpes.
+	# Su segunda ronda: el combo (Doble tajo) cierra la lista de golpes. Sin
+	# bloquear, cada golpe de la ronda pega y las aperturas no dañan.
 	var hits: int = _duel.stats.hit
-	await _until(func() -> bool: return _duel.phase == &"menu", 10.0)
+	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
 	_check(_duel.last_move.kind == EnemyMove.Kind.COMBO, "el segundo movimiento debería ser un combo")
-	_check(_duel.stats.hit - hits == 2, "el combo debería pegar 2 veces (%d)" % (_duel.stats.hit - hits))
+	var strikes: int = _duel.round_kinds.count(&"strike")
+	_check(strikes >= 2 and _duel.stats.hit - hits == strikes, "cada golpe de la ronda debería pegar (%d de %d)" % [_duel.stats.hit - hits, strikes])
 	# Rematarlo.
 	var items_before: int = _total(inv)
 	await _finish_win(scav)
@@ -174,8 +179,9 @@ func test_golem_charge() -> void:
 	await _until(func() -> bool: return _duel.phase == &"menu", 5.0)
 	_duel._step = 1  # siguiente movimiento: Aplastar (cargado)
 	await _end_turn_with_one_hit()
-	await _until(func() -> bool: return _duel.phase == &"menu", 8.0)
+	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
 	_check(_duel.charging, "el gólem no empezó a cargar")
+	_check(_duel.round_kinds.count(&"opening") == GOLEM.round_beats, "tras cargar, todos los beats de la ronda deberían ser aperturas (%s)" % str(_duel.round_kinds))
 	_check(golem._sprite.frame == Enemy.F_WINDUP, "el sprite no está en la pose de preparar")
 	# Trueno corta la carga.
 	_duel.pm = Duel.PM_MAX
@@ -183,15 +189,19 @@ func test_golem_charge() -> void:
 	_check(not _duel.charging, "Trueno no cortó la carga")
 	await _until(func() -> bool: return _duel.phase == &"menu", 6.0)
 	_check(_duel.stats.hit == 0 and _duel.hp == Duel.PLAYER_MAX_HP, "aturdido no debería atacar")
-	# Otra carga, esta vez sin cortarla: pega fuerte.
+	# Otra carga, esta vez sin cortarla: el golpe cargado abre la siguiente ronda.
+	golem.hp = golem.max_hp  # que siga con su patrón normal
 	_duel._step = 1
 	await _end_turn_with_one_hit()
-	await _until(func() -> bool: return _duel.phase == &"menu", 8.0)
+	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
 	_check(_duel.charging, "no volvió a cargar")
 	var hp_before: int = _duel.hp
+	var charged: int = golem.data.move_by_id(&"aplastar").damage
+	golem.hp = golem.max_hp
 	await _end_turn_with_one_hit()
-	await _until(func() -> bool: return _duel.phase == &"menu", 8.0)
-	_check(hp_before - _duel.hp == _duel.last_move.damage, "el golpe cargado debería hacer %d (hizo %d)" % [_duel.last_move.damage, hp_before - _duel.hp])
+	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
+	_check(_duel.round_kinds[0] == &"strike", "el golpe cargado debería ser el primer beat de la ronda")
+	_check(hp_before - _duel.hp >= charged, "el golpe cargado debería hacer al menos %d (hizo %d)" % [charged, hp_before - _duel.hp])
 	await _finish_win(golem)
 
 
@@ -212,7 +222,7 @@ func test_wolf_feint() -> void:
 	if wait > 0.0:
 		await _seconds(wait)
 	await _tap(_ui.point_for(&"cell", _duel.telegraph_side), 0.0)
-	await _until(func() -> bool: return _duel.phase == &"menu", 6.0)
+	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
 	_check(_duel.stats.perfect == 1, "no se pudo bloquear perfecto la finta (%s)" % _duel.stats)
 	var registry: RivalRegistry = _world.get("_rivals")
 	await _finish_win(wolf)
@@ -249,7 +259,7 @@ func _cast(index: int) -> void:
 
 
 func _finish_win(enemy: Enemy) -> void:
-	await _until(func() -> bool: return _duel.phase == &"menu", 8.0)
+	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
 	enemy.hp = 1
 	await _tap(_ui.menu_point(0))
 	await _until(func() -> bool: return _duel.phase == &"melee", 2.0)

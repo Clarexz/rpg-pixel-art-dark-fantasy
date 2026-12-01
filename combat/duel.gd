@@ -10,11 +10,13 @@ extends CanvasLayer
 ##   cuadrícula. Cuesta PM. Si la tocas con ritmo parejo, sale más fuerte.
 ## - Items: los de tu inventario (items/inventory.gd). Gasta el turno.
 ## - Huir: más fácil entre más débil es el enemigo según tu piedra.
-## Turno del enemigo: usa el siguiente movimiento de su patrón
-## (combat/enemy_ai.gd): golpe simple, combo, finta o cargado. Cada golpe
-## avisa de qué lado viene; bloquea con la fila de arriba del mismo lado. Si
-## bloqueas justo antes del golpe (bloqueo perfecto) no te hace daño y
-## recuperas PA.
+## Turno del enemigo = una "ronda" de varios beats. Cada beat es un golpe
+## (se bloquea con la fila de arriba del mismo lado; si bloqueas justo antes
+## del golpe es perfecto, no te hace daño y recuperas PA) o una apertura (el
+## enemigo se descubre: golpea la fila de abajo del mismo lado a tiempo). Los
+## golpes salen de su patrón (combat/enemy_ai.gd): simple, combo, finta o
+## cargado. Según qué tan bien te fue en la ronda, tu siguiente turno pega
+## con un multiplicador (0.5x a 2x).
 ##
 ## Todo el flujo usa `await` (como async/await en JS): el código se lee en
 ## orden aunque espere toques del jugador y animaciones.
@@ -32,11 +34,10 @@ const PERFECT_REFUND: int = 2
 const PM_MAX: int = 12
 const PM_START: int = 6
 const PM_PER_TURN: int = 2
-const FIRST_STRIKE_DAMAGE: int = 10
-const HIT_DAMAGE: int = 9
-const GUARDED_DAMAGE: int = 2
+const FIRST_STRIKE_DAMAGE: int = 15
+const HIT_DAMAGE: int = 14
 ## Daño del golpe extra de un rival que "ataca más seguido".
-const EXTRA_STRIKE_DAMAGE: int = 10
+const EXTRA_STRIKE_DAMAGE: int = 13
 ## Fracción del daño que recibes con un bloqueo normal (no perfecto).
 const BLOCK_DAMAGE_MULT: float = 0.35
 ## Segundos antes del impacto en los que bloquear cuenta como perfecto.
@@ -59,6 +60,32 @@ const COMBO_GAP: float = 0.15
 const DUEL_PITCH_DEG: float = -12.0
 ## Tiempo máximo entre notas de una canción.
 const NOTE_TIMEOUT: float = 1.6
+## Fracción de los beats de una ronda que son aperturas (se redondea).
+const OPENING_RATIO: float = 0.4
+## Segundos de aviso de una apertura antes de que se cierre.
+const OPENING_WINDUP: float = 0.7
+## Últimos segundos de la apertura en los que tu toque cuenta como acierto.
+const OPENING_WINDOW: float = 0.35
+## Duración del hitstop de una apertura acertada.
+const OPENING_HITSTOP: float = 0.05
+## Pausa entre beats de una ronda.
+const BEAT_GAP: float = 0.2
+## Segundos que se muestra el resultado de la ronda.
+const ROUND_RESULT_HOLD: float = 0.8
+## Intentos de repartir las aperturas sin que queden dos seguidas.
+const OPENING_SPREAD_TRIES: int = 12
+## Puntos de cada beat de la ronda.
+const POINTS_PERFECT: float = 1.0
+const POINTS_BLOCK: float = 0.75
+const POINTS_OPENING: float = 1.0
+## Multiplicador por porcentaje de la ronda: con menos de ROUND_STEPS[i] da
+## ROUND_MULTS[i]. (Arreglos de float y no Vector2: este redondea a 32 bits.)
+const ROUND_STEPS: Array[float] = [0.4, 0.6, 0.8, 1.0]
+const ROUND_MULTS: Array[float] = [0.5, 0.75, 1.0, 1.5]
+## Multiplicador de una ronda perfecta (100%).
+const ROUND_MULT_PERFECT: float = 2.0
+## Tope del multiplicador total de un hechizo (ritmo x ronda).
+const SPELL_MULT_CAP: float = 2.5
 
 ## Las 4 casillas equipadas. song usa las casillas de la cuadrícula:
 ## 0 1 2 = fila de arriba (izq, centro, der), 3 4 5 = fila de abajo.
@@ -84,6 +111,15 @@ var impact_at: float = 0.0
 var block_locked_until: float = 0.0
 ## Toques aceptados en el golpe actual.
 var block_presses: int = 0
+## Multiplicador que ganaste en la última ronda del rival; vale para tu turno
+## y vuelve a 1.0 al terminarlo.
+var round_multiplier: float = 1.0
+## Porcentaje (0..1) de la última ronda.
+var last_round_percent: float = 0.0
+## Tipo de cada beat de la ronda actual (&"strike" o &"opening"), en orden.
+var round_kinds: Array[StringName] = []
+## Puntos de cada beat ya jugado de la ronda actual.
+var round_points: Array[float] = []
 var result: StringName = &""
 var stats: Dictionary = {}
 ## Movimiento que el enemigo usó (o está cargando) en su último turno.
@@ -109,6 +145,9 @@ var zone_id: StringName = &"greybox"
 var _transition: PixelateTransition
 var _reading: PowerReading
 var _step: int = 0
+## Si la ronda actual incluye una carga: el movimiento y el beat donde empieza.
+var _charge_move: EnemyMove
+var _charge_at: int = -1
 var _aegis: bool = false
 var _enemy_stunned: bool = false
 var _token: int = 0
@@ -128,7 +167,9 @@ func is_active() -> bool:
 ## Llama a la UI solo si tiene ese método (la UI nueva del combate los agrega).
 func _ui_call(method: StringName, args: Array = []) -> void:
 	if _ui.has_method(method):
-		_ui.callv(method, args)
+		# Si la UI aún no acepta todos los datos nuevos, se recortan los de sobra.
+		var accepts: int = Callable(_ui, method).get_argument_count()
+		_ui.callv(method, args.slice(0, accepts) if args.size() > accepts else args)
 
 
 ## memory = la memoria de ESE rival, o null si es un enemigo común.
@@ -160,7 +201,14 @@ func start(player: Player, enemy: Enemy, advantage: StringName, settings: Contro
 	last_move = null
 	loot_won = []
 	_step = 0
-	stats = {"perfect": 0, "blocked": 0, "hit": 0, "attacks": 0, "spells": 0, "feints_bitten": 0}
+	round_multiplier = 1.0
+	last_round_percent = 0.0
+	round_kinds = []
+	round_points = []
+	_charge_move = null
+	_charge_at = -1
+	stats = {"perfect": 0, "blocked": 0, "hit": 0, "attacks": 0, "spells": 0, "feints_bitten": 0,
+			"openings_hit": 0, "openings_total": 0}
 	_run(advantage)
 
 
@@ -307,6 +355,14 @@ func _outro() -> void:
 # --- Tu turno ---------------------------------------------------------------
 
 func _player_turn() -> void:
+	_ui_call(&"set_multiplier", [round_multiplier])
+	await _player_actions()
+	# El multiplicador solo vale para este turno.
+	round_multiplier = 1.0
+	_ui_call(&"set_multiplier", [1.0])
+
+
+func _player_actions() -> void:
 	pa = mini(pa + PA_PER_TURN, PA_MAX)
 	pm = mini(pm + PM_PER_TURN, PM_MAX)
 	_refresh()
@@ -381,28 +437,21 @@ func _player_attack(side: int) -> void:
 	_player.swing(side)
 	Sfx.play(&"swing")
 	await _wait(0.08)
-	var guard: int = _pick_guard()
-	if guard == side:
-		_enemy.hp -= GUARDED_DAMAGE
-		_enemy.show_guard(side)
-		Sfx.play(&"block")
-		_settings.pulse(1.0)
-		_ui.float_text("¡Lo bloqueó! -%d" % GUARDED_DAMAGE, Color(0.6, 0.8, 1.0), side)
-		await _hitstop(0.04)
-	else:
-		_enemy.hp -= HIT_DAMAGE
-		_enemy.hurt(side)
-		Sfx.play(&"hit")
-		_settings.pulse(2.2)
-		_player.shake(0.03, 0.1)
-		_ui.float_text("-%d" % HIT_DAMAGE, Color.WHITE, side)
-		await _hitstop(0.07)
+	var damage: int = roundi(HIT_DAMAGE * round_multiplier)
+	_enemy.hp -= damage
+	_enemy.hurt(side)
+	Sfx.play(&"hit")
+	_settings.pulse(2.2)
+	_player.shake(0.03, 0.1)
+	_ui.float_text("-%d" % damage, Color.WHITE, side)
+	await _hitstop(0.07)
 	_refresh()
 	await _wait(0.18)
 
 
 ## Qué lado cubre el enemigo. Al principio adivina; un rival que ya te
 ## conoce (memoria) cubre tu lado favorito la mayoría de las veces.
+## (Ya no se usa al atacar; se conserva para las pruebas de la memoria.)
 func _pick_guard() -> int:
 	return _tactics.pick_guard(rng)
 
@@ -458,7 +507,11 @@ func _cast(index: int) -> bool:
 	_ui.hide_song()
 	if in_rhythm:
 		_ui.float_text("¡En ritmo! x1.5", Color(1, 0.85, 0.3), 1)
-	var power: int = int(int(spell.power) * mult)
+	var total_mult: float = mult
+	if spell.kind in [&"damage", &"stun"]:
+		# El multiplicador de la ronda se suma al del ritmo, con tope.
+		total_mult = minf(mult * round_multiplier, SPELL_MULT_CAP)
+	var power: int = int(int(spell.power) * total_mult)
 	var vs: float = _tactics.spell_multiplier(spell.name)
 	if spell.kind in [&"damage", &"stun"]:
 		power = int(power * vs)
@@ -587,51 +640,165 @@ func _flee() -> bool:
 func _enemy_turn() -> void:
 	_encounter.turns += 1
 	phase = &"rival"
-	_ui.show_grid(DuelUI.Rows.TOP, false, false)
-	var move: EnemyMove
-	if charging:
-		# Suelta el golpe que cargó el turno pasado.
-		move = last_move
+	var releasing: bool = charging
+	var beats: Array[Dictionary] = _build_round()
+	if releasing:
+		# Suelta el golpe que cargó el turno pasado (es el primer beat).
 		charging = false
 		_ui.status("")
-		_ui.prompt("¡%s suelta %s! Bloquea." % [_enemy.display_name, move.display_name])
+		_ui.prompt("¡%s suelta %s! Bloquea los escudos y golpea las espadas." % [_enemy.display_name, last_move.display_name])
 	else:
-		move = EnemyAI.choose(_enemy.data, _step, float(_enemy.hp) / _enemy.max_hp)
-		_step += 1
-		last_move = move
-		if move.kind == EnemyMove.Kind.CHARGED:
-			await _start_charge(move)
-			await _extra_strikes()
-			return
-		match move.kind:
-			EnemyMove.Kind.COMBO:
-				_ui.prompt("¡%s: combo de %d golpes!" % [move.display_name, move.hits])
-			EnemyMove.Kind.FEINT:
-				_ui.prompt("%s... ¡ojo, puede ser una finta!" % move.display_name)
-			_:
-				_ui.prompt("¡Turno de %s! Bloquea del lado de la flecha cuando el botón se llene." % _enemy.display_name)
+		_ui.prompt("¡Turno de %s! Bloquea los escudos y golpea las espadas." % _enemy.display_name)
+	_ui.show_grid(DuelUI.Rows.BOTH, false, false)
+	_ui_call(&"round_start", [round_kinds])
 	await _wait(0.6)
-	match move.kind:
-		EnemyMove.Kind.COMBO:
-			var sides: Array[int] = EnemyAI.combo_sides(move.hits, rng)
-			_ui.preview(sides)
-			await _wait(0.8)
-			for i: int in sides.size():
-				await _strike(move, sides[i], false, move.damage)
-				if hp <= 0:
-					break
-				await _wait(COMBO_GAP)
-		EnemyMove.Kind.FEINT:
-			await _strike(move, rng.randi_range(0, 2), true, move.damage)
-		_:
-			await _strike(move, rng.randi_range(0, 2), false, move.damage)
+	round_points = []
+	for i: int in beats.size():
+		if i == _charge_at:
+			await _start_charge(_charge_move)
+			_ui.prompt("¡Está cargando: aprovecha!")
+		var beat: Dictionary = beats[i]
+		var points: float
+		if beat.kind == &"opening":
+			points = await _opening(int(beat.side), i)
+		else:
+			points = await _strike(beat.move, int(beat.side), bool(beat.feint), int(beat.damage), i)
+		round_points.append(points)
+		if hp <= 0:
+			break
+		if i < beats.size() - 1:
+			var same_combo: bool = int(beat.combo) != -1 and int(beats[i + 1].get("combo", -1)) == int(beat.combo)
+			await _wait(COMBO_GAP if same_combo else BEAT_GAP)
+	var percent: float = 0.0
+	if not round_points.is_empty():
+		var total: float = 0.0
+		for p: float in round_points:
+			total += p
+		percent = total / round_points.size()
+	last_round_percent = percent
+	var mult: float = multiplier_for(percent)
 	if hp > 0:
 		await _extra_strikes()
 	_aegis = false
 	telegraph_side = -1
+	if hp > 0:
+		_ui_call(&"round_result", [percent, mult])
+		round_multiplier = mult
+		await _wait(ROUND_RESULT_HOLD)
+
+
+## Multiplicador de tu próximo turno según el porcentaje (0..1) de la ronda.
+static func multiplier_for(percent: float) -> float:
+	for i: int in ROUND_STEPS.size():
+		if percent < ROUND_STEPS[i]:
+			return ROUND_MULTS[i]
+	return ROUND_MULT_PERFECT
+
+
+## Arma la ronda: qué beats tiene, en qué orden y de qué lado. Los golpes salen
+## del patrón (gasta pasos), las aperturas se reparten al azar.
+func _build_round() -> Array[Dictionary]:
+	var total: int = maxi(_enemy.data.round_beats, 1)
+	var openings: int = roundi(total * OPENING_RATIO)
+	var strikes: int = total - openings
+	var strike_beats: Array[Dictionary] = []
+	_charge_move = null
+	_charge_at = -1
+	if charging and last_move != null:
+		# El golpe cargado sale primero.
+		strike_beats.append(_strike_beat(last_move, rng.randi_range(0, 2), false, last_move.damage, -1))
+	var combo_id: int = 0
+	var carry_on: bool = true
+	while carry_on and strike_beats.size() < strikes:
+		var move: EnemyMove = EnemyAI.choose(_enemy.data, _step, float(_enemy.hp) / _enemy.max_hp)
+		_step += 1
+		last_move = move
+		match move.kind:
+			EnemyMove.Kind.COMBO:
+				var hits: int = mini(move.hits, strikes - strike_beats.size())
+				for side: int in EnemyAI.combo_sides(hits, rng):
+					strike_beats.append(_strike_beat(move, side, false, move.damage, combo_id))
+				combo_id += 1
+			EnemyMove.Kind.FEINT:
+				strike_beats.append(_strike_beat(move, rng.randi_range(0, 2), true, move.damage, -1))
+			EnemyMove.Kind.CHARGED:
+				# Se empieza a cargar aquí: lo que falta de la ronda son aperturas.
+				_charge_move = move
+				carry_on = false
+			_:
+				strike_beats.append(_strike_beat(move, rng.randi_range(0, 2), false, move.damage, -1))
+	var beats: Array[Dictionary] = _spread_openings(strike_beats, openings)
+	if _charge_move != null:
+		_charge_at = beats.size()
+		for n: int in strikes - strike_beats.size():
+			beats.append(_opening_beat())
+	round_kinds = []
+	for b: Dictionary in beats:
+		round_kinds.append(b.kind)
+	return beats
+
+
+func _strike_beat(move: EnemyMove, side: int, feint: bool, damage: int, combo: int) -> Dictionary:
+	return {"kind": &"strike", "side": side, "feint": feint, "move": move, "damage": damage, "combo": combo}
+
+
+func _opening_beat() -> Dictionary:
+	return {"kind": &"opening", "side": _pick_opening_side(), "combo": -1}
+
+
+## Mezcla las aperturas entre los golpes: nunca en el beat 0 (si hay golpes) y,
+## cuando se puede, sin dos seguidas.
+func _spread_openings(strike_beats: Array[Dictionary], openings: int) -> Array[Dictionary]:
+	var beats: Array[Dictionary] = []
+	var count: int = strike_beats.size() + openings
+	var is_opening: Array[bool] = []
+	is_opening.resize(count)
+	is_opening.fill(false)
+	if strike_beats.is_empty():
+		is_opening.fill(true)
+	elif openings > 0:
+		var slots: Array[int] = []
+		for i: int in range(1, count):
+			slots.append(i)
+		var pick: Array[int] = []
+		for attempt: int in OPENING_SPREAD_TRIES:
+			# Fisher-Yates con el rng del duelo (así es determinista con semilla).
+			for i: int in range(slots.size() - 1, 0, -1):
+				var j: int = rng.randi_range(0, i)
+				var tmp: int = slots[i]
+				slots[i] = slots[j]
+				slots[j] = tmp
+			pick = slots.slice(0, openings)
+			pick.sort()
+			var adjacent: bool = false
+			for k: int in range(1, pick.size()):
+				if pick[k] == pick[k - 1] + 1:
+					adjacent = true
+			if not adjacent:
+				break
+		for i: int in pick:
+			is_opening[i] = true
+	var next_strike: int = 0
+	for i: int in count:
+		if is_opening[i]:
+			beats.append(_opening_beat())
+		else:
+			beats.append(strike_beats[next_strike])
+			next_strike += 1
+	return beats
+
+
+## Lado de una apertura: al azar, pero un rival que te conoce evita el lado
+## que más pegas (así sus aperturas caen donde pegas menos).
+func _pick_opening_side() -> int:
+	var side: int = rng.randi_range(0, 2)
+	if _tactics.guard_side != -1 and rng.randf() < _tactics.guard_chance and side == _tactics.guard_side:
+		side = (side + 1 + rng.randi_range(0, 1)) % 3
+	return side
 
 
 ## Un rival que aprendió a "atacar más seguido" agrega un golpe al final.
+## No cuentan para el porcentaje de la ronda.
 func _extra_strikes() -> void:
 	for n: int in _tactics.extra_strikes:
 		if hp <= 0:
@@ -662,7 +829,9 @@ func _cancel_charge() -> void:
 
 
 ## Un golpe del enemigo: aviso (o finta), esperar tu bloqueo, resolver.
-func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int) -> void:
+## beat_index = lugar en la ronda (-1 si es un golpe extra). Devuelve los
+## puntos que cuenta para la ronda.
+func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int, beat_index: int = -1) -> float:
 	var windup: float = _tactics.pick_windup_for(move.windup, rng)
 	impact_at = _now() + windup
 	phase = &"block"
@@ -675,7 +844,7 @@ func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int) -> void:
 	var switch_at: float = impact_at - windup * (1.0 - FEINT_SWITCH_AT) if feint else INF
 	block_presses = 0
 	block_locked_until = 0.0
-	_ui_call(&"block_telegraph", [shown, windup, PERFECT_WINDOW])
+	_ui_call(&"block_telegraph", [shown, windup, PERFECT_WINDOW, beat_index])
 	var first_side: int = -1
 	var first_at: float = 0.0
 	var last_side: int = -1
@@ -726,8 +895,10 @@ func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int) -> void:
 		_ui.float_text("¡PERFECTO! +%d PA" % PERFECT_REFUND, Color(1, 0.85, 0.3), side)
 		_refresh()
 		await _hitstop(PERFECT_HITSTOP)
-		return
+		return POINTS_PERFECT
+	var points: float = 0.0
 	if last_side == side:
+		points = POINTS_BLOCK
 		stats.blocked += 1
 		damage = ceili(damage * BLOCK_DAMAGE_MULT)
 		_ui_call(&"block_feedback", [side, &"normal"])
@@ -754,6 +925,46 @@ func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int) -> void:
 		await _hitstop(0.08)
 	hp = maxi(hp - damage, 0)
 	_refresh()
+	return points
+
+
+## Una apertura: el enemigo se descubre de un lado. Toca la fila de abajo de
+## ese lado en los últimos OPENING_WINDOW segundos. Fallar no hace daño.
+## Devuelve los puntos para la ronda.
+func _opening(side: int, beat_index: int) -> float:
+	impact_at = _now() + OPENING_WINDUP
+	telegraph_side = side
+	telegraph_is_feint = false
+	phase = &"opening"
+	block_presses = 0
+	block_locked_until = 0.0
+	_ui_call(&"opening_telegraph", [side, OPENING_WINDUP, OPENING_WINDOW, beat_index])
+	var hit: bool = false
+	while true:
+		var remaining: float = impact_at - _now()
+		if remaining <= 0.0:
+			break
+		var ev: Array = await _next_event(remaining)
+		# Los toques de la fila de arriba se ignoran en una apertura.
+		if ev[0] == &"cell" and ev[1] >= 3:
+			var tapped: int = ev[1] - 3
+			if _now() < block_locked_until:
+				_ui_call(&"opening_press", [tapped, false])
+				continue
+			block_presses += 1
+			block_locked_until = _now() + BLOCK_RETRY_LOCK
+			_ui_call(&"opening_press", [tapped, true])
+			if tapped == side and impact_at - _now() <= OPENING_WINDOW:
+				hit = true
+	phase = &"busy"
+	stats.openings_total += 1
+	_ui_call(&"opening_feedback", [side, hit])
+	if hit:
+		stats.openings_hit += 1
+		Sfx.play(&"block", 1.3)
+		_settings.pulse(1.5)
+		await _hitstop(OPENING_HITSTOP)
+	return POINTS_OPENING if hit else 0.0
 
 
 # --- Utilidades ---------------------------------------------------------------
