@@ -20,6 +20,8 @@ const MODE_TWIN: int = 2  ## Dos pulgares, como v0.1.0.
 ## Multiplicador del eje vertical (mirar arriba/abajo suele querer menos).
 @export_range(0.2, 2.0, 0.05) var vertical_ratio: float = 0.8
 @export var invert_y: bool = false
+## Balanceo de la cámara al caminar, inclinación al girar y hundimiento al aterrizar.
+@export var head_bob: bool = true
 ## Campo de visión vertical de la cámara, en grados.
 @export_range(60.0, 110.0, 1.0) var fov: float = 80.0
 

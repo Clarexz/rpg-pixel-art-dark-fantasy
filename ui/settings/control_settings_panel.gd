@@ -21,6 +21,7 @@ const ROWS: Array = [
 	["look_sensitivity", "Sensibilidad al mirar", 0.05, 1.0, 0.01],
 	["vertical_ratio", "Sensibilidad vertical (x)", 0.2, 2.0, 0.05],
 	["invert_y", "Invertir eje vertical"],
+	["head_bob", "Balanceo al caminar"],
 	["fov", "Campo de visión (°)", 60.0, 110.0, 1.0],
 	["controls_scale", "Tamaño de los controles", 0.7, 1.4, 0.05],
 	["joystick_deadzone", "Zona muerta del joystick", 0.0, 0.5, 0.01],

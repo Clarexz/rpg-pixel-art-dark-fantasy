@@ -94,6 +94,9 @@ jobs:
       - name: Prueba de controles (dedos simulados)
         run: $GODOT --headless --path . res://tools/tests/controls_test.tscn
 
+      - name: Prueba de la sensación de movimiento (inercia, balanceo, pasos)
+        run: timeout 300 $GODOT --headless --path . res://tools/tests/movement_feel_test.tscn
+
       - name: Prueba del duelo a una mano (dedos simulados)
         run: timeout 300 $GODOT --headless --path . res://tools/tests/duel_test.tscn
 
