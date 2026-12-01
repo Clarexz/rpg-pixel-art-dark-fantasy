@@ -73,6 +73,8 @@ const _FLASH: GDScript = preload("res://ui/combat/screen_flash.gd")
 const _END_BANNER: GDScript = preload("res://ui/combat/end_banner.gd")
 ## Fundido del arco al salir un cartel final.
 const ARC_FADE: float = 0.15
+## Brillo del arco durante la muestra de la ronda (se puede tocar, pero apagado).
+const MEMO_DIM: float = 0.45
 ## Fundido del HUD (dial, PV, PA/PM, dial del rival, globo, aviso) al salir el cartel.
 const HUD_FADE: float = 0.3
 ## QTE de bloqueo: tiempos de los efectos (s) y sacudida del arco (px).
@@ -172,6 +174,9 @@ var _round: bool = false
 ## Lo que muestra la lista (&"spell" / &"item") o &"" si no es una lista.
 var _list_kind: StringName = &""
 ## Multiplicador de daño de tu turno (1.0 = sin insignia) y sus placas.
+## Fase de muestra de la ronda (de round_start a round_go o al primer telegraph): el
+## arco va oscurecido y sus toques solo destellan, no emiten eventos.
+var _memo: bool = false
 var _mult: float = 1.0
 var _badges: Array[MultBadge] = []
 ## Cartel del resultado de la ronda (velo + % + xN) y su animación.
@@ -387,6 +392,7 @@ func _row_on(rows: Rows, cell: int) -> bool:
 func _reset_arc(keep_round: bool = false) -> void:
 	if not keep_round:
 		_round = false
+		_end_memo()
 		_telegraph.hide_row()
 	_list_kind = &""
 	_grid_arc = false
@@ -623,6 +629,7 @@ func round_start(kinds: Array) -> void:
 	_round = true
 	_sync_row_top()
 	_telegraph.round_start(kinds)
+	_begin_memo()
 	if _grid_arc and _block_layout() != was_block:
 		_build_grid_arc(true)
 		_layout_prompt()
@@ -630,10 +637,47 @@ func round_start(kinds: Array) -> void:
 	_update_badges()
 
 
+## Fase de muestra: la casilla `index` se marca con su flecha del lado (en una
+## finta, del lado falso con "?"). Los índices cuentan la lista completa de
+## round_start, marcador de carga incluido. `show_beat` (s entre casillas) lo lleva
+## Duel; la UI no lo necesita.
+func round_show(index: int, kind: StringName, side: int, feint: bool = false, _show_beat: float = 0.0) -> void:
+	_telegraph.round_show(index, kind, side, feint)
+
+
+## Fin de la muestra: el arco vuelve a brillo normal y sale "¡AHORA!" durante `pause` s.
+func round_go(pause: float = 0.6) -> void:
+	_end_memo()
+	_telegraph.round_go(pause)
+
+
+## Muestra en curso: el arco oscurecido, que se puede tocar sin emitir eventos.
+func _begin_memo() -> void:
+	_memo = true
+	_arc.modulate = Color(MEMO_DIM, MEMO_DIM, MEMO_DIM, _arc.modulate.a)
+
+
+func _end_memo() -> void:
+	if not _memo:
+		return
+	_memo = false
+	_arc.modulate = Color(1.0, 1.0, 1.0, _arc.modulate.a)
+
+
+## Para las pruebas: la muestra sigue en curso / brillo del arco.
+func memo_active() -> bool:
+	return _memo
+
+
+func arc_brightness() -> float:
+	return _arc.modulate.r
+
+
 ## Fin de la ronda (no llega si el jugador muere): velo suave, el % grande, el
 ## xN con rebote y "a tu siguiente ataque", ROUND_RESULT_HOLD s y se desvanece.
 ## La fila tachada se queda a la vista encima.
 func round_result(percent: float, mult: float) -> void:
+	_end_memo()
 	var hold: float = _duel_const("ROUND_RESULT_HOLD", ROUND_RESULT_HOLD_DEFAULT)
 	_telegraph.finish_round(hold)
 	_clear_result()
@@ -792,6 +836,7 @@ func _badge_spot(deg: float) -> Vector2:
 ## `beat_index` = lugar del golpe en la ronda (marca su casilla en la fila del
 ## centro); -1 = golpe fuera de la ronda (extra o suelto).
 func block_telegraph(side: int, windup: float, perfect_window: float, beat_index: int = -1) -> void:
+	_end_memo()  # Duel viejo: sin round_go, el primer telegraph cierra la muestra
 	_telegraph.begin_beat(beat_index, &"strike")
 	_end_block_fx()
 	_arc.set_selected(-1)
@@ -817,6 +862,7 @@ func _press_cell(idx: int, side: int, accepted: bool) -> void:
 	_lock_side = side
 	_lock_end = Time.get_ticks_usec() + int(_retry_lock() * 1_000_000.0)
 	_arc.set_locked(idx)
+	_telegraph.set_lock(true)
 	set_process(true)
 
 
@@ -831,13 +877,13 @@ func block_feedback(side: int, kind: StringName) -> void:
 	_fx_tween = create_tween().set_ignore_time_scale(true)
 	match kind:
 		&"perfect":
-			_arc.set_flash(0.9, idx, PERFECT_GOLD)
-			_fx_tween.tween_method(_arc.set_flash.bind(idx, PERFECT_GOLD), 0.9, 0.0, PERFECT_TEXT_TIME) \
+			_flash_sector(0.9, idx, PERFECT_GOLD)
+			_fx_tween.tween_method(_flash_sector.bind(idx, PERFECT_GOLD), 0.9, 0.0, PERFECT_TEXT_TIME) \
 					.set_ease(Tween.EASE_OUT)
 			_perfect_text(idx)
 		&"normal":
-			_arc.set_flash(0.85, idx, NORMAL_FLASH)
-			_fx_tween.tween_method(_arc.set_flash.bind(idx, NORMAL_FLASH), 0.85, 0.0, NORMAL_FLASH_TIME)
+			_flash_sector(0.85, idx, NORMAL_FLASH)
+			_fx_tween.tween_method(_flash_sector.bind(idx, NORMAL_FLASH), 0.85, 0.0, NORMAL_FLASH_TIME)
 		_:
 			var red: Color = Color(0.95, 0.12, 0.1)
 			_fx_tween.tween_method(_fail_blink.bind(idx, red), 0.0, 1.0, FAIL_BLINK_TIME)
@@ -853,6 +899,7 @@ func block_feedback(side: int, kind: StringName) -> void:
 ## llena del borde interior al exterior en naranja que se aviva, en `windup` s.
 ## La franja dorada marca los últimos `window` s (cuando el toque acierta).
 func opening_telegraph(side: int, windup: float, window: float, beat_index: int = -1) -> void:
+	_end_memo()
 	_telegraph.begin_beat(beat_index, &"opening", side)
 	_end_block_fx()
 	_arc.set_selected(-1)
@@ -883,9 +930,9 @@ func opening_feedback(side: int, hit: bool) -> void:
 	var idx: int = _cell_index(side + 3)
 	_fx_tween = create_tween().set_ignore_time_scale(true)
 	if hit:
-		_arc.set_flash(0.9, idx, OPENING_HIT_FLASH)
+		_flash_sector(0.9, idx, OPENING_HIT_FLASH)
 		_arc.burst_entry(idx, OPENING_HIT_FLASH)
-		_fx_tween.tween_method(_arc.set_flash.bind(idx, OPENING_HIT_FLASH), 0.9, 0.0, OPENING_HIT_TIME) \
+		_fx_tween.tween_method(_flash_sector.bind(idx, OPENING_HIT_FLASH), 0.9, 0.0, OPENING_HIT_TIME) \
 				.set_ease(Tween.EASE_OUT)
 	else:
 		_fx_tween.tween_method(_fail_blink.bind(idx, OPENING_MISS_FLASH), 0.0, 1.0, FAIL_BLINK_TIME)
@@ -938,18 +985,24 @@ func _cell_index(cell: int) -> int:
 func _push_charge() -> void:
 	var idx: int = _cell_index(_bc_side + 3) if _bc_opening else _block_index(_bc_side)
 	var color: Color = CombatStyle.MELEE if _bc_opening else CombatStyle.BLOCK
-	_arc.set_charge(idx, block_charge(), _bc_window / _bc_windup, color)
+	# Un solo valor para el sector y para la casilla de la fila: van sincronizados.
+	var frac: float = block_charge()
+	var win: float = _bc_window / _bc_windup
+	_arc.set_charge(idx, frac, win, color)
+	_telegraph.set_fill(frac, win, _bc_opening)
 
 
 func _stop_charge() -> void:
 	_bc_side = -1
 	_bc_opening = false
 	_arc.clear_charge()
+	_telegraph.clear_fill()
 
 
 func _unlock() -> void:
 	_lock_side = -1
 	_arc.set_locked(-1)
+	_telegraph.set_lock(false)
 
 
 ## Lee Duel.BLOCK_RETRY_LOCK si existe (como _spell_travel); si no, 0.3 s.
@@ -967,9 +1020,15 @@ func _duel_const(const_name: String, fallback: float) -> float:
 	return fallback
 
 
+## Destello del sector `idx`, reflejado en la casilla de la fila.
+func _flash_sector(alpha: float, idx: int, color: Color) -> void:
+	_arc.set_flash(alpha, idx, color)
+	_telegraph.set_flash(alpha, color)
+
+
 func _fail_blink(u: float, idx: int, color: Color) -> void:
 	# Tres parpadeos que se apagan.
-	_arc.set_flash(0.7 * (1.0 - u) * (0.5 + 0.5 * sin(u * TAU * 3.0 - PI * 0.5)), idx, color)
+	_flash_sector(0.7 * (1.0 - u) * (0.5 + 0.5 * sin(u * TAU * 3.0 - PI * 0.5)), idx, color)
 
 
 func _arc_shake_step(u: float) -> void:
@@ -1009,7 +1068,7 @@ func _end_block_fx() -> void:
 	if _fx_tween != null:
 		_fx_tween.kill()
 		_fx_tween = null
-	_arc.set_flash(0.0, -1, Color.WHITE)
+	_flash_sector(0.0, -1, Color.WHITE)
 	_arc.set_fx_offset(Vector2.ZERO)
 
 
@@ -1179,6 +1238,7 @@ func banner(text: String) -> void:
 		return
 	_ending = true
 	_round = false
+	_end_memo()
 	_turn_banner.call("clear")
 	_telegraph.hide_row(true)
 	_clear_result()
@@ -1426,6 +1486,11 @@ func _make_speech_re() -> RegEx:
 
 
 func _on_arc_pressed(index: int) -> void:
+	if _memo:
+		# Muestra: se puede practicar en el arco; destello local y nada más.
+		if _grid_arc and index < _arc_map.size():
+			_arc.mark_entry(index)
+		return
 	if _grid_arc:
 		if index < _arc_map.size():
 			_emit(_arc_map[index][0] as StringName, _arc_map[index][1] as int)

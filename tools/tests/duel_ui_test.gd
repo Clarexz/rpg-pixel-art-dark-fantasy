@@ -83,6 +83,7 @@ func _run() -> void:
 	await _check_block_layout(ui, host)
 	await _check_telegraph(ui)
 	await _check_round(ui, host)
+	await _check_round_show(ui, host)
 	await _check_multiplier(ui, host)
 	await _check_banners(host)
 	await _check_end_screen(host)
@@ -1009,7 +1010,7 @@ func _check_round(ui: DuelUI, host: Control) -> void:
 		_check(tv.cell_count() == 5 and tv.current_index() == -1, "%s: la fila debería tener 5 casillas sin actual (%d)" % [tag, tv.cell_count()])
 		for i: int in 5:
 			_check(tv.cell_kind(i) == kinds[i], "%s: casilla %d es %s" % [tag, i, tv.cell_kind(i)])
-		_check(tv.round_text() == "RONDA 0/5" and tv.combo_text().is_empty(), "%s: texto de ronda %s" % [tag, tv.round_text()])
+		_check(tv.label_text() == "MEMORIZA" and tv.combo_text().is_empty(), "%s: texto de la ronda %s" % [tag, tv.label_text()])
 		_check_round_layout(ui, arc, tag)
 		# El orden inverso (round_start antes de show_grid) da el mismo layout.
 		ui.show_grid(DuelUI.Rows.BOTH, false, false)
@@ -1064,7 +1065,7 @@ func _check_round(ui: DuelUI, host: Control) -> void:
 		ui.block_telegraph(1, 0.3, 0.1, 4)
 		ui.clear_telegraph()
 		ui.block_feedback(1, &"normal")
-		_check(tv.cell_result(4) == &"normal" and tv.round_text() == "RONDA 5/5", "%s: beat 4 / texto final (%s)" % [tag, tv.round_text()])
+		_check(tv.cell_result(4) == &"normal" and tv.label_text().is_empty(), "%s: beat 4 / sin texto de ronda al final (%s)" % [tag, tv.label_text()])
 		_check(ui.round_result_node() == null, "%s: había cartel antes de round_result" % tag)
 		ui.round_result(0.8, 1.5)
 		await _wait(0.2)
@@ -1111,6 +1112,116 @@ func _check_round(ui: DuelUI, host: Control) -> void:
 		ui.show_menu("fácil")
 		_check(not tv.row_visible() and not ui.round_active(), "%s: show_menu no cerró la ronda" % tag)
 		await _wait(0.4)
+	ui.show_menu("difícil")
+
+
+## La fase de muestra de la ronda: casillas oscuras sin flecha, round_show una por
+## una (con finta, marcador de carga y golpe cargado), el arco oscurecido que se
+## puede tocar sin emitir, "¡AHORA!", el llenado de la casilla igual a la carga del
+## sector y la compatibilidad con un Duel que no manda round_show ni round_go.
+func _check_round_show(ui: DuelUI, host: Control) -> void:
+	var arc: ArcMenu = ui.arc_menu()
+	var tv: TelegraphView = ui.telegraph_view()
+	var kinds: Array[StringName] = [&"strike", &"opening", &"charge", &"charged", &"strike"]
+	ui.set_rival("Carroñero", 30, 40)
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		var tag: String = "muestra %s" % ("zurdo" if left else "diestro")
+		ui.show_menu("fácil")
+		await _wait(0.2)
+		ui.show_grid(DuelUI.Rows.BOTH, false, false)
+		ui.round_start(kinds)
+		await _wait(0.3)
+		# round_start: todo oscuro, sin flechas, con el tipo a la vista y sin "RONDA".
+		_check(tv.cell_count() == 5 and tv.is_dark() and tv.is_memorizing(), "%s: round_start no dejó la fila oscura" % tag)
+		_check(tv.label_text() == "MEMORIZA" and not tv.label_text().contains("RONDA"), "%s: texto %s" % [tag, tv.label_text()])
+		for i: int in 5:
+			_check(tv.cell_kind(i) == kinds[i], "%s: casilla %d es %s" % [tag, i, tv.cell_kind(i)])
+			_check(not tv.cell_has_arrow(i) and not tv.cell_lit(i), "%s: la casilla %d no debería mostrar flecha ni brillo" % [tag, i])
+		_check(ui.memo_active() and ui.arc_brightness() < 0.6, "%s: el arco debería ir oscurecido (%f)" % [tag, ui.arc_brightness()])
+		# Muestra casilla por casilla.
+		ui.round_show(0, &"strike", 2, false, 0.8)
+		_check(tv.show_index() == 0 and tv.cell_lit(0) and tv.cell_has_arrow(0) and tv.cell_side(0) == 2, "%s: round_show(0) no marcó la casilla" % tag)
+		_check(not tv.cell_has_arrow(1) and not tv.cell_lit(1), "%s: la casilla 1 no debería mostrarse aún" % tag)
+		ui.round_show(1, &"opening", 0, true, 0.8)
+		_check(tv.show_index() == 1 and tv.cell_lit(1) and not tv.cell_lit(0), "%s: la casilla 0 debería oscurecerse al mostrar la 1" % tag)
+		_check(tv.cell_has_arrow(0) and tv.cell_side(0) == 2, "%s: la casilla 0 perdió su flecha" % tag)
+		_check(tv.cell_has_arrow(1) and tv.cell_feint(1) and tv.cell_side(1) == 0 and not tv.cell_feint(0), "%s: la finta no lleva '?' del lado falso" % tag)
+		_check(not tv.cell_has_arrow(2) and not tv.cell_has_arrow(3) and not tv.cell_has_arrow(4), "%s: las siguientes deberían seguir sin flecha" % tag)
+		# El marcador de carga se marca sin flecha; el golpe cargado, con flecha.
+		ui.round_show(2, &"charge", -1, false, 0.8)
+		_check(tv.cell_lit(2) and not tv.cell_has_arrow(2) and tv.cell_kind(2) == &"charge", "%s: el marcador de carga debería marcarse sin flecha" % tag)
+		ui.round_show(3, &"charged", 1, false, 0.8)
+		_check(tv.cell_lit(3) and tv.cell_has_arrow(3) and tv.cell_kind(3) == &"charged" and tv.cell_side(3) == 1, "%s: el golpe cargado no se marcó con su flecha" % tag)
+		_check(ui.arc_brightness() < 0.6 and tv.is_memorizing(), "%s: el arco debería seguir oscuro durante la muestra" % tag)
+		# Durante la muestra el arco se toca: destello local y ningún evento.
+		_events.clear()
+		var cell: int = ui._arc_map.find([&"cell", 1])
+		await _tap(ui.point_for(&"cell", 1))
+		_check(_events.is_empty(), "%s: tocar durante la muestra emitió %s" % [tag, _events])
+		_check(arc._marked == cell, "%s: el toque no destelló en su sector" % tag)
+		ui.round_show(4, &"strike", 1, false, 0.8)
+		# round_go: arco normal, "¡AHORA!" que se va, casillas oscuras con su flecha.
+		ui.round_go(0.6)
+		_check(not ui.memo_active() and ui.arc_brightness() > 0.99, "%s: round_go no devolvió el brillo al arco" % tag)
+		_check(tv.label_text() == "¡AHORA!" and tv.go_active() and not tv.is_memorizing(), "%s: round_go no puso ¡AHORA! (%s)" % [tag, tv.label_text()])
+		_check(tv.is_dark() and tv.cell_lit(0) == false and tv.cell_has_arrow(0) and tv.cell_has_arrow(4), "%s: tras round_go las casillas siguen oscuras con flecha" % tag)
+		_events.clear()
+		await _tap(ui.point_for(&"cell", 1))  # ya cuenta (con Duel real se ignora fuera de beats)
+		_check(_events == [[&"cell", 1]], "%s: tras round_go el toque debería emitir (%s)" % [tag, _events])
+		await _wait(0.6)
+		_check(tv.label_text().is_empty() and not tv.go_active(), "%s: ¡AHORA! no se fue (%s)" % [tag, tv.label_text()])
+		# Ejecución: la casilla se llena con la misma carga que el sector.
+		ui.telegraph(2, 0.8, 0.25, false)
+		ui.block_telegraph(2, 0.8, 0.25, 0)
+		_check(not tv.is_dark() and tv.current_index() == 0 and tv.cell_lit(0), "%s: el beat 0 no iluminó la casilla" % tag)
+		await _wait(0.35)
+		var bidx: int = ui._arc_map.find([&"cell", 2])
+		_check(arc.charge_index() == bidx and tv.fill_progress() > 0.2, "%s: la casilla no se llena (%f)" % [tag, tv.fill_progress()])
+		_check(is_equal_approx(tv.fill_progress(), arc._charge) and is_equal_approx(tv.fill_window(), arc._charge_win),
+				"%s: el llenado (%f) no coincide con la carga del sector (%f)" % [tag, tv.fill_progress(), arc._charge])
+		_check(is_equal_approx(tv.fill_window(), 0.25 / 0.8), "%s: la franja dorada de la casilla es %f" % [tag, tv.fill_window()])
+		ui.block_press(2, false)
+		_check(tv.fill_locked(), "%s: la X de candado no se refleja en la casilla" % tag)
+		ui.clear_telegraph()
+		ui.block_feedback(2, &"perfect")
+		_check(tv.fill_progress() == 0.0 and tv.cell_result(0) == &"perfect", "%s: al resolver, la casilla debe vaciarse" % tag)
+		# Apertura: el llenado de la casilla también sigue a la carga naranja.
+		ui.opening_telegraph(0, 0.8, 0.35, 1)
+		await _wait(0.3)
+		_check(is_equal_approx(tv.fill_progress(), arc._charge) and tv.fill_progress() > 0.2 and ui.charge_is_opening(),
+				"%s: el llenado de la apertura no sigue a su carga" % tag)
+		_check(tv.cell_feint(1) == tv.is_feint(), "%s: la finta mostrada y la actual no coinciden" % tag)
+		ui.opening_feedback(0, true)
+		ui.round_result(0.5, 1.0)
+		await _wait(0.3)
+		ui.show_menu("fácil")
+		await _wait(0.3)
+		_check(not ui.memo_active() and ui.arc_brightness() > 0.99, "%s: el menú nuevo dejó el arco oscuro" % tag)
+	# Compatibilidad: un Duel viejo no manda round_show ni round_go.
+	ui.show_menu("fácil")
+	await _wait(0.2)
+	ui.show_grid(DuelUI.Rows.BOTH, false, false)
+	ui.round_start(kinds)
+	await _wait(0.2)
+	_check(tv.is_memorizing() and ui.memo_active(), "compat: tras round_start debería haber muestra")
+	ui.telegraph(0, 0.8, 0.25, false)
+	ui.block_telegraph(0, 0.8, 0.25, 0)
+	await _wait(0.3)
+	_check(not tv.is_memorizing() and not tv.is_dark() and tv.label_text().is_empty() and ui.arc_brightness() > 0.99,
+			"compat: el primer telegraph debía cerrar la muestra y devolver el arco")
+	_check(tv.current_index() == 0 and tv.cell_has_arrow(0) and tv.arrow_side() == 0 and not tv.cell_has_arrow(1), "compat: la casilla actual debería traer su flecha")
+	_check(tv.fill_progress() > 0.1 and is_equal_approx(tv.fill_progress(), arc._charge), "compat: la casilla no se llena")
+	ui.clear_telegraph()
+	ui.block_feedback(0, &"normal")
+	# round_show sueltos (fuera de una muestra) no rompen nada.
+	ui.round_show(2, &"strike", 1, false, 0.8)
+	_check(not tv.cell_has_arrow(2), "compat: un round_show fuera de la muestra no debería marcar")
+	ui.round_go(0.6)
+	_check(tv.label_text().is_empty(), "compat: un round_go fuera de la muestra no debería poner texto")
+	ui.round_result(0.5, 1.0)
+	await _wait(0.2)
 	ui.show_menu("difícil")
 
 

@@ -23,14 +23,29 @@ extends Control
 ##   - No hay golpe en curso (inicio o fin del duelo): se funde ya.
 ##
 ## Modo ronda (el turno del rival con golpes y aperturas): `round_start(kinds)`
-## pone TODAS las casillas desde el inicio, en orden. Golpe = fondo azul con un
-## escudo; apertura = fondo naranja con una espada. La casilla actual la marca
-## `begin_beat(índice, ...)` (por el beat_index de Duel, no contando llamadas):
-## borde dorado que late, color pleno y una flechita roja del lado en la
-## esquina de abajo a la derecha. Debajo va "RONDA n/N". Al resolverse cada
-## casilla se tacha con color (dorado perfecto, azul bloqueo, verde apertura
-## acertada, rojo fallo). La fila no se esconde sola: queda hasta `finish_round`
-## (round_result) o hasta que alguien la oculte (`hide_row`).
+## pone TODAS las casillas desde el inicio, en orden, OSCURAS y sin flecha (solo
+## se ve el tipo, atenuado) con "MEMORIZA" debajo. Golpe = fondo azul con un
+## escudo; apertura = fondo naranja con una espada; &"charge" = marcador de
+## carga del rival (rayo y "!!", no es un beat: nunca se toca ni se tacha);
+## &"charged" = golpe cargado (escudo con borde rojo grueso y "!!").
+##
+## Fase de muestra: `round_show(índice, tipo, lado, finta, ...)` marca esa casilla
+## (borde dorado grueso, color pleno, flechita roja del lado abajo a la derecha;
+## en una finta la flecha va del lado falso con un "?" morado). Al llegar la
+## siguiente, la anterior se oscurece pero conserva su flecha. `round_go(pausa)`
+## cambia el texto a "¡AHORA!" (dorado, con rebote) durante la pausa.
+##
+## Ejecución: la casilla actual la marca `begin_beat(índice, ...)` (por el
+## beat_index de Duel, no contando llamadas): borde dorado que late, color pleno y
+## flechita roja. Se llena de abajo hacia arriba con `set_fill` (el mismo progreso
+## que la carga del sector, lo manda DuelUI) con la franja dorada de la ventana
+## arriba. Al resolverse cada casilla se tacha con color (dorado perfecto, azul
+## bloqueo, verde apertura acertada, rojo fallo). La fila no se esconde sola:
+## queda hasta `finish_round` (round_result) o hasta `hide_row`.
+##
+## Compatibilidad: si Duel no manda round_show/round_go, el primer `begin_beat`
+## cierra la fase de muestra y todo sigue como en la .18 (casillas con su tipo,
+## la actual con flecha).
 
 const COLOR_STRIKE: Color = Color(0.92, 0.12, 0.1)
 const COLOR_FEINT: Color = Color(0.72, 0.42, 1.0)
@@ -39,6 +54,14 @@ const COLOR_HIT: Color = Color(0.45, 0.9, 0.45)
 const COLOR_MISS: Color = Color(0.95, 0.2, 0.18)
 const KIND_STRIKE: StringName = &"strike"
 const KIND_OPENING: StringName = &"opening"
+const KIND_CHARGE: StringName = &"charge"
+const KIND_CHARGED: StringName = &"charged"
+## Brillo de una casilla oscura (muestra y pausa) y de su ícono.
+const DIM_DARK: float = 0.3
+const INK_DARK: float = 0.5
+const TEXT_CREAM: Color = Color(0.93, 0.87, 0.72)
+## Rebote del texto "¡AHORA!".
+const GO_BOUNCE: float = 0.3
 ## Casillas de la ronda sin su turno: color apagado; las resueltas, más.
 const DIM_PENDING: float = 0.55
 ## Casilla cuadrada (px de diseño) y hueco entre casillas.
@@ -78,6 +101,24 @@ var _live: bool = false
 var _pend_side: int = -1
 var _pend_feint: bool = false
 var _has_pend: bool = false
+## Fase de muestra: casillas oscuras (`_dark`, hasta el primer beat), "MEMORIZA"
+## (`_memo`, hasta round_go o el primer beat), la casilla mostrada ahora, la
+## flecha conocida de cada casilla y si era finta, y el "¡AHORA!" (`_go` s que quedan).
+var _dark: bool = false
+var _memo: bool = false
+var _memo_cur: int = -1
+var _known: Array[bool] = []
+var _cell_feint: Array[bool] = []
+var _go: float = -1.0
+var _text_t: float = 0.0
+## Llenado de la casilla actual (lo manda DuelUI con el mismo valor que la carga del sector).
+var _fill_on: bool = false
+var _fill: float = 0.0
+var _fill_win: float = 0.0
+var _fill_opening: bool = false
+var _lock: bool = false
+var _flash_a: float = 0.0
+var _flash_col: Color = Color.WHITE
 var _alpha: float = 0.0
 var _target: float = 0.0
 var _hide_in: float = -1.0
@@ -202,6 +243,18 @@ func round_start(kinds: Array) -> void:
 	_cells = []
 	_cells.resize(n)
 	_cells.fill(-1)
+	_known = []
+	_known.resize(n)
+	_known.fill(false)
+	_cell_feint = []
+	_cell_feint.resize(n)
+	_cell_feint.fill(false)
+	_dark = true
+	_memo = true
+	_memo_cur = -1
+	_go = -1.0
+	_text_t = 0.0
+	_clear_fill()
 	_done = []
 	_done.resize(n)
 	_done.fill(false)
@@ -219,6 +272,74 @@ func round_start(kinds: Array) -> void:
 	_show()
 
 
+## Fase de muestra: marca la casilla `index` (borde dorado, color pleno) y le pone
+## su flecha del `side` (con finta: morada y con "?"). La mostrada antes se oscurece
+## pero conserva su flecha. El marcador de carga se marca igual, sin flecha.
+func round_show(index: int, kind: StringName, side: int, feint: bool) -> void:
+	if not _live or not _memo or index < 0 or index >= _cells.size():
+		return
+	_kinds[index] = kind
+	var has_arrow: bool = kind != KIND_CHARGE and side >= 0
+	_cells[index] = side if has_arrow else -1
+	_known[index] = has_arrow
+	_cell_feint[index] = feint and has_arrow
+	_memo_cur = index
+	_pop = 1.0
+	_wake()
+	queue_redraw()
+
+
+## Fin de la muestra: "¡AHORA!" durante `pause` s; las casillas siguen oscuras con su flecha.
+func round_go(pause: float) -> void:
+	if not _live or not _memo:
+		return
+	_memo = false
+	_memo_cur = -1
+	_go = pause if pause > 0.0 else -1.0
+	_text_t = 0.0
+	_wake()
+	queue_redraw()
+
+
+## Llenado de la casilla actual: `frac` (0..1) desde abajo, `win_frac` = franja
+## dorada de arriba. Es el mismo valor que DuelUI le da a la carga del sector.
+func set_fill(frac: float, win_frac: float, opening: bool) -> void:
+	if _cur < 0:
+		return
+	_fill_on = true
+	_fill = clampf(frac, 0.0, 1.0)
+	_fill_win = clampf(win_frac, 0.0, 1.0)
+	_fill_opening = opening
+	queue_redraw()
+
+
+func clear_fill() -> void:
+	_clear_fill()
+	queue_redraw()
+
+
+func _clear_fill() -> void:
+	_fill_on = false
+	_fill = 0.0
+	_fill_win = 0.0
+	_lock = false
+	_flash_a = 0.0
+
+
+## X de candado (toque rechazado) sobre la casilla actual.
+func set_lock(on: bool) -> void:
+	if _lock != on:
+		_lock = on
+		queue_redraw()
+
+
+## Destello del sector reflejado en la casilla (la actual, o la que acaba de resolverse).
+func set_flash(alpha: float, color: Color) -> void:
+	_flash_a = alpha
+	_flash_col = color
+	queue_redraw()
+
+
 ## Empieza el beat `index` de la ronda (-1 = golpe extra, fuera de la ronda: no
 ## toca la fila). Un golpe toma el lado y la finta del aviso que llegó antes
 ## (`start`); una apertura trae su `side`.
@@ -231,8 +352,18 @@ func begin_beat(index: int, kind: StringName, side: int = -1) -> void:
 	_has_pend = false
 	if not _live or index < 0 or index >= _cells.size():
 		return
-	_cells[index] = side
+	# Primer beat: se acabó la muestra (también si Duel no mandó round_show/round_go).
+	_dark = false
+	_memo = false
+	_memo_cur = -1
+	if _kinds[index] == KIND_CHARGE:
+		return  # el marcador no es un beat jugable
+	if side >= 0 or not _known[index]:
+		_cells[index] = side
+	_known[index] = _cells[index] >= 0
+	_cell_feint[index] = feint
 	_cur = index
+	_clear_fill()
 	_feint = feint
 	_pop = 1.0
 	_idle = 0.0
@@ -257,6 +388,11 @@ func finish_round(hold: float) -> void:
 		return
 	_live = false
 	_cur = -1
+	_dark = false
+	_memo = false
+	_memo_cur = -1
+	_go = -1.0
+	_clear_fill()
 	_has_pend = false
 	_hide_in = maxf(hold, 0.0)
 	_wake()
@@ -266,6 +402,8 @@ func finish_round(hold: float) -> void:
 ## Oculta la fila con un fundido corto (o ya, con immediate).
 func hide_row(immediate: bool = false) -> void:
 	_live = false
+	_memo = false
+	_go = -1.0
 	_target = 0.0
 	_hide_in = -1.0
 	if immediate or _alpha <= 0.0:
@@ -345,15 +483,62 @@ func round_done_count() -> int:
 	return n
 
 
-func round_text() -> String:
-	if _kinds.is_empty():
-		return ""
-	return "RONDA %d/%d" % [round_done_count(), _kinds.size()]
-
-
-## Texto bajo la fila: "RONDA n/N" en una ronda, "COMBO xN" en un combo.
+## Texto bajo la fila: "MEMORIZA" en la muestra, "¡AHORA!" en la pausa, "COMBO xN"
+## en un combo; vacío el resto del tiempo.
 func label_text() -> String:
-	return round_text() if not _kinds.is_empty() else combo_text()
+	if not _kinds.is_empty():
+		if _memo and _live:
+			return "MEMORIZA"
+		return "¡AHORA!" if _go > 0.0 else ""
+	return combo_text()
+
+
+## Fase de muestra en curso (de round_start a round_go o al primer beat).
+func is_memorizing() -> bool:
+	return _memo and _live
+
+
+## Casillas oscuras (de round_start al primer beat): la mostrada y la actual salen de ahí.
+func is_dark() -> bool:
+	return _dark
+
+
+## Casilla que se está mostrando (-1 = ninguna).
+func show_index() -> int:
+	return _memo_cur if _memo else -1
+
+
+func go_active() -> bool:
+	return _go > 0.0
+
+
+## La casilla muestra su flecha del lado (en la muestra, o la ya conocida).
+func cell_has_arrow(i: int) -> bool:
+	return i >= 0 and i < _known.size() and _known[i] and _kinds[i] != KIND_CHARGE
+
+
+func cell_feint(i: int) -> bool:
+	if i == _cur:
+		return _feint
+	return i >= 0 and i < _cell_feint.size() and _cell_feint[i]
+
+
+## Casilla a pleno color: la mostrada o la actual.
+func cell_lit(i: int) -> bool:
+	return i == _cur or (_memo and i == _memo_cur)
+
+
+## Llenado de la casilla actual (0 si no hay) y su franja dorada.
+func fill_progress() -> float:
+	return _fill if _fill_on and _cur >= 0 else 0.0
+
+
+func fill_window() -> float:
+	return _fill_win if _fill_on and _cur >= 0 else 0.0
+
+
+func fill_locked() -> bool:
+	return _lock and _cur >= 0
 
 
 func combo_text() -> String:
@@ -402,6 +587,13 @@ func _wake() -> void:
 
 func _clear_row() -> void:
 	_kinds = []
+	_known = []
+	_cell_feint = []
+	_dark = false
+	_memo = false
+	_memo_cur = -1
+	_go = -1.0
+	_clear_fill()
 	_live = false
 	_has_pend = false
 	_cells = []
@@ -425,6 +617,11 @@ func _process(_delta: float) -> void:
 	_last_us = now
 	_bounce = maxf(_bounce - dt / BOUNCE_TIME, 0.0)
 	_pop = maxf(_pop - dt / POP_TIME, 0.0)
+	_text_t += dt
+	if _go >= 0.0:
+		_go -= dt
+		if _go < 0.0:
+			_go = -1.0
 	if _hide_in >= 0.0:
 		_hide_in -= dt
 		if _hide_in < 0.0:
@@ -487,16 +684,23 @@ func _draw() -> void:
 			_draw_round_tile(base, font, i)
 	var text: String = label_text()
 	if not text.is_empty():
-		draw_set_transform_matrix(base)
-		var fs: int = 34
+		var go: bool = _kinds.size() > 0 and _go > 0.0 and not _memo
+		var fs: int = 56 if go else 34
 		var w: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var at: Vector2 = Vector2(-w * 0.5, _label_dy())
+		var at: Vector2 = Vector2(-w * 0.5, _label_dy() + (14.0 if go else 0.0))
+		var sc: float = 1.0
+		if go:
+			var u: float = clampf(_text_t / GO_BOUNCE, 0.0, 1.0) - 1.0
+			sc = lerpf(0.4, 1.0, 1.0 + 3.0 * u * u * u + 2.0 * u * u)
+		# El rebote escala desde el centro del texto.
+		draw_set_transform_matrix(base * Transform2D(0.0, Vector2(sc, sc), 0.0, Vector2(0.0, at.y - fs * 0.35 * (1.0 - sc))))
+		at = Vector2(-w * 0.5, 0.0)
 		var out: Color = CombatStyle.OUTLINE
 		out.a = _alpha
-		var gold: Color = COLOR_GOLD
-		gold.a = _alpha
-		draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 10, out)
-		draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, gold)
+		var col: Color = TEXT_CREAM if (not _kinds.is_empty() and not go) else COLOR_GOLD
+		col.a = _alpha
+		draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 10 if not go else 14, out)
+		draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
@@ -543,50 +747,117 @@ func _draw_tile(base: Transform2D, font: Font, i: int, dim: float) -> void:
 		_draw_strike_mark(i)
 
 
-## Casilla de la ronda: fondo por tipo (azul golpe, naranja apertura), ícono
-## blanco, número, y la actual con borde dorado, color pleno y flechita roja.
+## Casilla de la ronda: fondo por tipo (azul golpe, naranja apertura, rojo marcador
+## de carga), ícono blanco, número. Oscura en la muestra y la pausa; a pleno color
+## la mostrada y la actual (borde dorado). La actual se llena como su botón.
+## La flecha del lado va abajo a la derecha de toda casilla que ya la conoce.
 func _draw_round_tile(base: Transform2D, font: Font, i: int) -> void:
+	var kind: StringName = _kinds[i]
 	var current: bool = i == _cur
-	var opening: bool = _kinds[i] == KIND_OPENING
-	var s: float = 1.0 + 0.12 * _pop * (1.0 if current else 0.0)
+	var lit: bool = cell_lit(i)
+	var opening: bool = kind == KIND_OPENING
+	var marker: bool = kind == KIND_CHARGE
+	var charged: bool = kind == KIND_CHARGED
+	var s: float = 1.0 + 0.12 * _pop * (1.0 if lit else 0.0)
 	draw_set_transform_matrix(base * Transform2D(0.0, Vector2(s, s), 0.0, _tile_center(i)))
 	var r: Rect2 = Rect2(-Vector2(TILE, TILE) * 0.5, Vector2(TILE, TILE))
-	var tint: Color = CombatStyle.MELEE if opening else CombatStyle.BLOCK
-	var dim: float = 1.0 if current else (DIM_DONE if _done[i] else DIM_PENDING)
+	var inner: Rect2 = r.grow(-OUTLINE)
+	var tint: Color = CombatStyle.MELEE if opening else (CombatStyle.ATTACK if marker else CombatStyle.BLOCK)
+	var dim: float = 1.0
+	if not lit:
+		dim = DIM_DARK if _dark else (DIM_DONE if _done[i] else DIM_PENDING)
+	var ink: float = 1.0 if lit else (INK_DARK if _dark else (0.7 if _done[i] else 0.85))
 	draw_rect(Rect2(r.position + Vector2(4, 4), r.size), Color(0, 0, 0, 0.5 * _alpha))
 	draw_rect(r, _c(CombatStyle.OUTLINE))
-	draw_rect(r.grow(-OUTLINE), _c(tint, dim))
+	var filling: bool = current and _fill_on
+	if filling:
+		_draw_fill(inner, opening)
+	else:
+		draw_rect(inner, _c(tint, dim))
 	draw_rect(r.grow(-OUTLINE - 3.0), _c(Color(1, 1, 1, 0.12)), false, 2.0)
-	if current:
+	if charged:
+		# Golpe cargado: borde rojo grueso.
+		draw_rect(r.grow(-1.0), _c(COLOR_STRIKE, 1.0 if lit else maxf(dim, 0.55)), false, 9.0)
+	if lit:
 		var beat: float = 0.85 + 0.15 * sin(Time.get_ticks_msec() / 1000.0 * TAU * 1.5)
-		draw_rect(r.grow(-1.0), _c(COLOR_GOLD, beat), false, 7.0)
-		draw_rect(r.grow(5.0), _c(CombatStyle.OUTLINE), false, 3.0)
-	var ink: float = 1.0 if current else (0.7 if _done[i] else 0.85)
-	if opening:
+		if charged:
+			draw_rect(r.grow(3.0), _c(COLOR_GOLD, beat), false, 5.0)
+		else:
+			draw_rect(r.grow(-1.0), _c(COLOR_GOLD, beat), false, 7.0)
+		draw_rect(r.grow(5.0 if not charged else 6.0), _c(CombatStyle.OUTLINE), false, 3.0)
+	if marker:
+		_icon_charge(Vector2(2.0, 4.0), 1.7, _c(Color.WHITE, ink))
+	elif opening:
 		_icon_sword(Vector2(2.0, 8.0), 1.7, _c(Color.WHITE, ink))
 	else:
 		_icon_shield(Vector2(2.0, 8.0), 1.7, _c(Color.WHITE, ink))
 	var num_at: Vector2 = r.position + Vector2(11.0, 33.0)
 	draw_string_outline(font, num_at, str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 8, _c(CombatStyle.OUTLINE))
 	draw_string(font, num_at, str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, _c(Color.WHITE, ink))
-	if current:
-		var feint_now: bool = _feint
-		if _cells[i] >= 0:
-			var wob: float = 0.0
-			var sc: float = 1.0
-			if _bounce > 0.0:
-				wob = sin(_bounce * TAU * 1.5) * 0.5 * _bounce
-				sc = 1.0 + 0.3 * sin((1.0 - _bounce) * PI)
-			var at: Vector2 = r.end - Vector2(24.0, 24.0)
-			draw_set_transform_matrix(base * Transform2D(wob, Vector2(s * sc, s * sc), 0.0, _tile_center(i) + at * s))
-			_arrow(Vector2.ZERO, _cells[i], 34.0, COLOR_FEINT if feint_now else COLOR_STRIKE)
-			draw_set_transform_matrix(base * Transform2D(0.0, Vector2(s, s), 0.0, _tile_center(i)))
-		if feint_now:
-			var q_at: Vector2 = Vector2(r.end.x - 30.0, r.position.y + 38.0)
-			draw_string_outline(font, q_at, "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 38, 10, _c(CombatStyle.OUTLINE))
-			draw_string(font, q_at, "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 38, _c(COLOR_FEINT))
+	if charged or marker:
+		var bang_at: Vector2 = r.position + Vector2(14.0, r.size.y - 14.0)
+		draw_string_outline(font, bang_at, "!!", HORIZONTAL_ALIGNMENT_LEFT, -1, 32, 9, _c(CombatStyle.OUTLINE))
+		draw_string(font, bang_at, "!!", HORIZONTAL_ALIGNMENT_LEFT, -1, 32, _c(Color(1.0, 0.42, 0.36), ink))
+	var feint_now: bool = cell_feint(i)
+	if cell_has_arrow(i):
+		var wob: float = 0.0
+		var sc: float = 1.0
+		if current and _bounce > 0.0:
+			wob = sin(_bounce * TAU * 1.5) * 0.5 * _bounce
+			sc = 1.0 + 0.3 * sin((1.0 - _bounce) * PI)
+		var at: Vector2 = r.end - Vector2(24.0, 24.0)
+		draw_set_transform_matrix(base * Transform2D(wob, Vector2(s * sc, s * sc), 0.0, _tile_center(i) + at * s))
+		_arrow(Vector2.ZERO, _cells[i], 34.0, COLOR_FEINT if feint_now else COLOR_STRIKE, 1.0 if lit else 0.7)
+		draw_set_transform_matrix(base * Transform2D(0.0, Vector2(s, s), 0.0, _tile_center(i)))
+	if feint_now and cell_has_arrow(i):
+		var q_at: Vector2 = Vector2(r.end.x - 30.0, r.position.y + 38.0)
+		draw_string_outline(font, q_at, "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 38, 10, _c(CombatStyle.OUTLINE))
+		draw_string(font, q_at, "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 38, _c(COLOR_FEINT, 1.0 if lit else 0.7))
+	# Candado y destello del sector, reflejados en la casilla.
+	if current and _lock:
+		draw_rect(inner, Color(0, 0, 0, 0.6 * _alpha))
+		var grey: Color = Color(0.7, 0.7, 0.74, 0.65 * _alpha)
+		for dir: Vector2 in [Vector2(1, 1), Vector2(1, -1)]:
+			draw_line(-dir * 22.0, dir * 22.0, grey, 6.0, true)
+	if _flash_a > 0.0 and i == (_cur if _cur >= 0 else _last_done):
+		var fc: Color = _flash_col
+		fc.a = _flash_a * _alpha
+		draw_rect(inner, fc)
 	if _done[i]:
 		_draw_strike_mark(i)
+
+
+## Fondo de la casilla que se llena: oscuro, relleno de abajo hacia arriba con el
+## MISMO color y progreso que el sector del arco, y la franja dorada de arriba.
+func _draw_fill(inner: Rect2, opening: bool) -> void:
+	var base_col: Color = CombatStyle.MELEE if opening else CombatStyle.BLOCK
+	var dark: Color = base_col.darkened(0.6)
+	dark.a = 0.85
+	draw_rect(inner, _c(dark))
+	var fh: float = inner.size.y * _fill
+	if fh > 3.0:
+		var fill: Color = ArcMenu.charge_fill_color(base_col, _fill)
+		draw_rect(Rect2(inner.position.x, inner.end.y - fh, inner.size.x, fh), _c(fill))
+		var edge: Color = Color(1.0, 0.9, 0.7, 0.85) if opening else Color(0.85, 0.93, 1.0, 0.8)
+		draw_line(Vector2(inner.position.x, inner.end.y - fh), Vector2(inner.end.x, inner.end.y - fh), _c(edge), 3.0)
+	if _fill_win > 0.0:
+		var wh: float = inner.size.y * _fill_win
+		var in_win: bool = _fill >= 1.0 - _fill_win
+		draw_rect(Rect2(inner.position.x, inner.position.y, inner.size.x, wh), _c(Color(1.0, 0.85, 0.3, 0.38 if in_win else 0.22)))
+		var gold: Color = _c(COLOR_GOLD)
+		draw_line(Vector2(inner.position.x, inner.position.y + wh), Vector2(inner.end.x, inner.position.y + wh), gold, 3.0)
+		draw_line(Vector2(inner.position.x, inner.position.y + 2.0), Vector2(inner.end.x, inner.position.y + 2.0), gold, 2.0)
+
+
+## Rayo del marcador de carga del rival.
+func _icon_charge(c: Vector2, k: float, col: Color) -> void:
+	var pts: PackedVector2Array = PackedVector2Array()
+	for q: Vector2 in [Vector2(4, -17), Vector2(-11, 3), Vector2(-1, 3), Vector2(-5, 17), Vector2(11, -4), Vector2(1, -4), Vector2(9, -17)]:
+		pts.append(c + q * k)
+	draw_colored_polygon(pts, col)
+	var closed: PackedVector2Array = pts.duplicate()
+	closed.append(pts[0])
+	draw_polyline(closed, _c(CombatStyle.OUTLINE), 4.0, true)
 
 
 ## Escudo y espada de la casilla: mismas formas que los sectores del arco.
