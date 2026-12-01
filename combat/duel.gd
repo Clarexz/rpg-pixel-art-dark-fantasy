@@ -79,6 +79,9 @@ const SHOW_BEAT_MAX: float = 0.45
 const SHOW_MAX: float = 2.4
 ## Pausa entre el final de la muestra y el primer beat real.
 const SHOW_PAUSE: float = 0.6
+## Espera tras round_start para que pase la franja "TURNO DEL RIVAL" antes
+## de la muestra (franja 0.6 s + 0.1). Alinear con TurnBanner si cambia.
+const ROUND_INTRO: float = 0.7
 ## Pausa entre beats de una ronda.
 const BEAT_GAP: float = 0.2
 ## Segundos que se muestra el resultado de la ronda.
@@ -710,6 +713,7 @@ func _enemy_turn() -> void:
 ## oyente se pierden, así que ninguno llega al primer aviso.
 func _show_round(beats: Array[Dictionary]) -> void:
 	phase = &"round_show"
+	await _wait(ROUND_INTRO)
 	show_beat = minf(SHOW_BEAT_MAX, SHOW_MAX / maxi(beats.size(), 1))
 	for i: int in beats.size():
 		var beat: Dictionary = beats[i]
