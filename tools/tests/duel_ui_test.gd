@@ -1080,9 +1080,12 @@ func _check_round(ui: DuelUI, host: Control) -> void:
 			_check(colors.get("x1.5") == DuelUI.PERFECT_GOLD, "%s: x1.5 debería ser dorado" % tag)
 			_check(fx.get_global_rect().position.y >= tv.get_global_rect().position.y, "%s: el cartel está fuera de lugar" % tag)
 		_check(tv.row_visible(), "%s: la fila tachada debería seguir viéndose con el cartel" % tag)
+		_check(ui.prompt_label().modulate.a < 0.05, "%s: el aviso debería ocultarse durante el cartel" % tag)
 		await _wait(1.3)
 		_check(ui.round_result_node() == null, "%s: el cartel no se limpió" % tag)
 		_check(not tv.row_visible(), "%s: la fila no se ocultó tras el resultado" % tag)
+		ui.prompt("Tu turno")
+		_check(ui.prompt_label().modulate.a > 0.99, "%s: un aviso nuevo debería volver a mostrarse" % tag)
 		# Colores de x<1 y x1.
 		for pair: Array in [[0.5, "x0.5", DuelUI.RESULT_RED], [1.0, "x1", Color.WHITE]]:
 			ui.round_result(0.3, float(pair[0]))
@@ -1148,7 +1151,7 @@ func _check_multiplier(ui: DuelUI, host: Control) -> void:
 			var b: MultBadge = badges[i]
 			var c: Vector2 = b.get_global_rect().get_center()
 			_check(bounds.encloses(b.get_global_rect()), "%s: la insignia %d se sale %s" % [tag, i, b.get_global_rect()])
-			_check(c.distance_to(ui.menu_point(i)) < 110.0, "%s: la insignia %d no está pegada a su sector (%f)" % [tag, i, c.distance_to(ui.menu_point(i))])
+			_check(c.distance_to(ui.menu_point(i)) < 150.0, "%s: la insignia %d no está pegada a su sector (%f)" % [tag, i, c.distance_to(ui.menu_point(i))])
 			_check(is_equal_approx(b.mult, 1.5) and MultBadge.mult_text(b.mult) == "x1.5", "%s: texto %s" % [tag, MultBadge.mult_text(b.mult)])
 		# Sigue al menú.
 		ui.show_grid(DuelUI.Rows.BOTTOM, true, true)

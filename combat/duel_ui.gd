@@ -95,7 +95,7 @@ const RESULT_RED: Color = Color(0.8, 0.32, 0.3)
 const RESULT_VEIL: Color = Color(0.03, 0.01, 0.05, 0.5)
 ## Insignia del multiplicador: radio y ángulo (grados) donde se pega al arco.
 const BADGE_R: float = 344.0
-const BADGE_MENU_DEGS: Array[float] = [213.0, 258.0]
+const BADGE_MENU_DEGS: Array[float] = [225.0, 258.0]
 const BADGE_GRID_DEG: float = 260.0
 const NORMAL_FLASH: Color = Color(0.72, 0.86, 1.0)
 
@@ -177,6 +177,7 @@ var _badges: Array[MultBadge] = []
 ## Cartel del resultado de la ronda (velo + % + xN) y su animación.
 var _result_fx: Control
 var _result_veil: ColorRect
+var _prompt_tween: Tween
 var _result_tween: Tween
 
 
@@ -267,6 +268,10 @@ func prompt(text: String) -> void:
 		_end_banner.call("set_notes", _end_narr, text)
 		return
 	_prompt.text = text
+	if _prompt_tween != null:
+		_prompt_tween.kill()
+		_prompt_tween = null
+	_prompt.modulate.a = 1.0
 	_layout_prompt()
 
 
@@ -632,6 +637,8 @@ func round_result(percent: float, mult: float) -> void:
 	var hold: float = _duel_const("ROUND_RESULT_HOLD", ROUND_RESULT_HOLD_DEFAULT)
 	_telegraph.finish_round(hold)
 	_clear_result()
+	# El aviso se desvanece mientras dura el cartel (choca con "a tu siguiente ataque").
+	_fade_prompt(0.0)
 	var fx: Control = Control.new()
 	fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fx.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -680,6 +687,13 @@ func round_result(percent: float, mult: float) -> void:
 	# Entra por debajo de la fila pero por encima del arco: se mueve tras crear la fila.
 	move_child(fx, _telegraph.get_index())
 	_update_badges()
+
+
+func _fade_prompt(to: float) -> void:
+	if _prompt_tween != null:
+		_prompt_tween.kill()
+	_prompt_tween = create_tween().set_ignore_time_scale(true)
+	_prompt_tween.tween_property(_prompt, "modulate:a", to, 0.12)
 
 
 func _result_label(text: String, font_size: int, color: Color, title: bool) -> Label:
