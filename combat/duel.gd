@@ -609,7 +609,7 @@ func _enemy_turn() -> void:
 			EnemyMove.Kind.FEINT:
 				_ui.prompt("%s... ¡ojo, puede ser una finta!" % move.display_name)
 			_:
-				_ui.prompt("¡Turno de %s! Bloquea del lado de la flecha cuando el aro llegue al círculo." % _enemy.display_name)
+				_ui.prompt("¡Turno de %s! Bloquea del lado de la flecha cuando el botón se llene." % _enemy.display_name)
 	await _wait(0.6)
 	match move.kind:
 		EnemyMove.Kind.COMBO:
