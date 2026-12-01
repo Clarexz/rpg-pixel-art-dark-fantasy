@@ -115,6 +115,9 @@ jobs:
       - name: Prueba del combate real (enemigos, patrones, items, huir)
         run: timeout 300 $GODOT --headless --path . res://tools/tests/combat_test.tscn
 
+      - name: Prueba de enemigos que pisan (peso, pasos, pisotón, empujón)
+        run: timeout 300 $GODOT --headless --path . res://tools/tests/enemy_weight_test.tscn
+
       - name: Prueba de reglas de turno y bloqueo (terminar turno, reintento, hechizos)
         run: timeout 300 $GODOT --headless --path . res://tools/tests/turn_rules_test.tscn
 

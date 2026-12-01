@@ -458,8 +458,13 @@ func camera_position() -> Vector3:
 	return _camera.global_position
 
 
+## Cuántas sacudidas de cámara ha recibido (para las pruebas).
+var shakes_received: int = 0
+
+
 ## Sacudida de cámara. strength en metros (0.05 ya se nota).
 func shake(strength: float = 0.06, duration: float = 0.18) -> void:
+	shakes_received += 1
 	var tween: Tween = create_tween()
 	tween.tween_method(func(t: float) -> void:
 		var amount: float = strength * (1.0 - t)

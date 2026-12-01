@@ -39,6 +39,24 @@ extends Resource
 ## Velocidad al perseguirte (m/s).
 @export var chase_speed: float = 2.6
 
+@export_group("Peso")
+## Segundos para pasar de 0 a su velocidad (patrulla o persecución). Frenar tarda la mitad.
+@export var accel_time: float = 0.2
+## Grados por segundo que puede girar su dirección de movimiento (no gira en seco).
+@export var turn_rate_deg: float = 540.0
+## Cuántos pasos da por metro.
+@export var steps_per_meter: float = 1.2
+## Metros que el sprite sube y baja con cada paso.
+@export var step_bounce: float = 0.04
+## Al pisar, el sprite se aplasta (y × (1 - squash), x × (1 + squash)) y regresa.
+@export var step_squash: float = 0.05
+## Si es mayor a 0, sus pasos hacen temblar tu cámara dentro de este radio (m).
+@export var stomp_radius: float = 0.0
+## Fuerza máxima del temblor (amplitud de Player.shake) a distancia 0.
+@export var stomp_shake: float = 0.0
+## Tono de su paso. Más bajo = más grave.
+@export var step_pitch: float = 1.0
+
 @export_group("Texto")
 ## Lo que dice (o hace) al empezar el duelo la primera vez.
 @export var line_first_meet: String = ""
