@@ -64,6 +64,10 @@ const SHAKE_HURT: float = 9.0
 ## Metros que mueve h_offset/v_offset de la cámara 3D por cada px de sacudida.
 const CAM_UNITS_PER_PX: float = 0.004
 const _VIGNETTE: GDScript = preload("res://ui/combat/hit_vignette.gd")
+const _TURN_BANNER: GDScript = preload("res://ui/combat/turn_banner.gd")
+const _END_BANNER: GDScript = preload("res://ui/combat/end_banner.gd")
+## Fundido del arco al salir un cartel final.
+const ARC_FADE: float = 0.15
 
 ## Ajustes de controles (vibración y sacudida). Duel los pasa a `start`, pero no
 ## a DuelUI: si nadie lo asigna, se busca en los padres (`_settings` de Duel).
@@ -94,7 +98,14 @@ var _shake_cam_base: Vector2 = Vector2.ZERO
 var _shake_pos: Vector2 = Vector2.ZERO
 var _shaking: bool = false
 var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
-var _banner: Label
+var _turn_banner: Control
+var _end_banner: Control
+var _arc_fade: Tween
+## De quién es el turno que ya se anunció: &"player", &"rival" o &"" (ninguno).
+var _turn_owner: StringName = &""
+var _pending_turn: StringName = &""
+var _my_pa: int = 0
+var _my_pm: int = 0
 var _lock_until: int = 0
 ## Qué evento emite cada entrada de _arc ([kind, value]); vacío = menú principal.
 var _grid_arc: bool = false
@@ -112,6 +123,7 @@ func _ready() -> void:
 	theme.default_font_size = 28
 	_build()
 	hide()
+	visibility_changed.connect(_on_visibility_changed)
 
 
 # --- API que usa Duel -------------------------------------------------------
@@ -131,6 +143,8 @@ func set_stats(hp: int, max_hp: int, pa: int, max_pa: int, pm: int, max_pm: int)
 	var hurt: bool = _my_seen and hp < _my_hp
 	_my_hp = hp
 	_my_seen = true
+	_my_pa = pa
+	_my_pm = pm
 	_hud.set_stats(hp, max_hp, pa, max_pa, pm, max_pm)
 	if hurt:
 		_vignette.call("pulse")
@@ -218,6 +232,7 @@ func show_menu(flee_hint: String = "") -> void:
 	_arc.set_entries(entries, true)
 	_arc.show()
 	_layout_prompt()
+	_announce_turn(&"player")
 
 
 ## Para las pruebas: punto global (centro) del sector `index` del menú en arco.
@@ -243,6 +258,8 @@ func show_grid(rows: Rows, back: bool, end: bool, neutral: bool = false) -> void
 	_build_grid_arc(true)
 	_arc.show()
 	_layout_prompt()
+	if not neutral and rows == Rows.TOP and not back and not end:
+		_announce_turn(&"rival")
 
 
 func set_rows(rows: Rows) -> void:
@@ -268,6 +285,7 @@ func _reset_arc() -> void:
 	_arc_map.clear()
 	_hud.strip = false
 	_song.hide()
+	_end_arc_fade()
 	_lock_until = Time.get_ticks_msec() + SWAP_LOCK_MS
 	_arc.left_handed = left_handed
 
@@ -547,9 +565,75 @@ func flash(color: Color, strength: float = 0.35) -> void:
 	create_tween().tween_property(_flash, "modulate:a", 0.0, 0.3)
 
 
+## Cartel del final del duelo: "¡VICTORIA!", "Caíste..." o "Huiste". "" lo quita.
 func banner(text: String) -> void:
-	_banner.text = text
-	_banner.visible = not text.is_empty()
+	_end_banner.call("show_for", text, left_handed)
+	if text.is_empty():
+		_end_arc_fade()
+		return
+	_turn_banner.call("clear")
+	_end_arc_fade()
+	if _arc.visible:
+		_arc_fade = create_tween()
+		_arc_fade.tween_property(_arc, "modulate:a", 0.0, ARC_FADE)
+		_arc_fade.tween_callback(_arc.hide)
+
+
+## Para las pruebas: el cartel de turno y el del final.
+func turn_banner() -> Control:
+	return _turn_banner
+
+
+func end_banner() -> Control:
+	return _end_banner
+
+
+## De quién es el turno ya anunciado (&"player", &"rival" o &"").
+func turn_owner() -> StringName:
+	return _turn_owner
+
+
+## Lanza la franja de turno solo cuando el turno cambia de dueño.
+func _announce_turn(who: StringName) -> void:
+	if who == _turn_owner:
+		return
+	if not is_visible_in_tree():
+		_pending_turn = who
+		return
+	_turn_owner = who
+	_pending_turn = &""
+	if who == &"player":
+		_turn_banner.call("play", &"player", "TU TURNO", "%d PA · %d PM" % [_my_pa, _my_pm], left_handed)
+	else:
+		_turn_banner.call("play", &"rival", _rival_turn_text(), "", left_handed)
+
+
+func _rival_turn_text() -> String:
+	var n: String = _rival_name.strip_edges().to_upper()
+	if n.begins_with("EL "):
+		return "TURNO DEL " + n.substr(3)
+	if n.begins_with("LA "):
+		return "TURNO DE LA " + n.substr(3)
+	return "TURNO DE " + n
+
+
+func _end_arc_fade() -> void:
+	if _arc_fade:
+		_arc_fade.kill()
+		_arc_fade = null
+	_arc.modulate.a = 1.0
+
+
+func _on_visibility_changed() -> void:
+	_turn_owner = &""
+	_turn_banner.call("clear")
+	if not visible:
+		_pending_turn = &""
+		_end_banner.call("clear")
+		_end_arc_fade()
+		return
+	if is_visible_in_tree() and _pending_turn != &"":
+		_announce_turn(_pending_turn)
 
 
 ## Para las pruebas: punto global donde tocar para emitir ese evento: el
@@ -596,16 +680,14 @@ func _build() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(spacer)
 
-	_banner = Label.new()
-	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	CombatStyle.style_title_label(_banner, 64, 14)
-	_banner.hide()
-	root.add_child(_banner)
-
 	var bottom_pad: Control = Control.new()
 	bottom_pad.custom_minimum_size = Vector2(0, 24)
 	bottom_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bottom_pad)
+
+	# Cartel del final: bajo el rival, el globo, el aviso y el arco.
+	_end_banner = _END_BANNER.new()
+	add_child(_end_banner)
 
 	# Rival: dial en la esquina de arriba contraria a la mano, globo y aviso.
 	_dial = RivalDial.new()
@@ -632,6 +714,9 @@ func _build() -> void:
 
 	_vignette = _VIGNETTE.new()
 	add_child(_vignette)
+
+	_turn_banner = _TURN_BANNER.new()
+	add_child(_turn_banner)
 
 	_flash = ColorRect.new()
 	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
