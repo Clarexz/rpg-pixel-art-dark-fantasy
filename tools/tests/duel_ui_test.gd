@@ -422,8 +422,9 @@ func _check_prompt(ui: DuelUI, host: Control) -> void:
 	for left: bool in [false, true]:
 		ui.left_handed = left
 		ui.apply_hand()
-		for state: String in ["menu", "grid_arc", "grid_arc_bare", "grid_song", "spells"]:
+		for state: String in ["menu", "grid_arc", "grid_arc_bare", "grid_song", "spells", "block"]:
 			match state:
+				"block": ui.show_grid(DuelUI.Rows.TOP, false, false)
 				"menu": ui.show_menu("fácil")
 				"grid_arc": ui.show_grid(DuelUI.Rows.BOTH, true, true)
 				"grid_arc_bare": ui.show_grid(DuelUI.Rows.BOTH, false, false)
@@ -438,7 +439,7 @@ func _check_prompt(ui: DuelUI, host: Control) -> void:
 			_check(Rect2(Vector2.ZERO, host.size).encloses(pr), "%s: el aviso se sale de la pantalla %s" % [where, pr])
 			_check(pr.size.x <= 440.0 + 0.5, "%s: el aviso es muy ancho %s" % [where, pr])
 			_check(pl.get_theme_font_size("font_size") == 22, "%s: tamaño del aviso" % where)
-			_check(pl.get_line_count() <= 2 or pl.max_lines_visible == 2, "%s: más de 2 renglones" % where)
+			_check(pl.get_line_count() <= 3 and pl.max_lines_visible == 3, "%s: más de 3 renglones" % where)
 			var bubble: SpeechBubble = ui.bubble()
 			var bb: Rect2 = bubble.box_rect()
 			bb = bb.grow_individual(0.0, 0.0, 0.0, SpeechBubble.TAIL_H)
@@ -447,7 +448,7 @@ func _check_prompt(ui: DuelUI, host: Control) -> void:
 			_check(hand_side != left, "%s: el aviso no está del lado de la mano %s" % [where, pr])
 			var hud: PlayerHud = ui.player_hud()
 			var hp: Vector2 = hud.get_global_transform() * hud.pivot()
-			var reach: float = 506.0 if state in ["grid_arc", "menu"] else 462.0
+			var reach: float = 506.0 if state in ["grid_arc", "menu"] else (500.0 if state == "block" else 462.0)
 			var top: float = hp.y - reach
 			_check(absf(pr.end.y - (top - 12.0)) < 1.0, "%s: el aviso debería terminar 12 px sobre la base (%s vs %s)" % [where, pr.end.y, top - 12.0])
 			# Su caja no toca el arco de la base en ningún punto.
@@ -460,6 +461,36 @@ func _check_prompt(ui: DuelUI, host: Control) -> void:
 				_check(Rect2(Vector2.ZERO, host.size).encloses(sr), "%s: la canción se sale %s" % [where, sr])
 				_check(sr.end.y <= pr.position.y, "%s: la canción no está sobre el aviso" % where)
 				ui.hide_song()
+	# El texto de 2 o 3 renglones no se corta: la caja cabe en su contenido.
+	var texts: Array[String] = [
+		"¡Turno de Carroñero! Bloquea del lado de la flecha cuando el aro llegue al círculo.",
+		"¡Carroñero está cargando Golpe fuerte! El próximo turno pega fuerte: córtalo con Trueno o usa Égida.",
+		"Corto.",
+		"Tu turno. Elige qué hacer con tu piedra y tu espada, rápido."]
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		for state: String in ["block", "menu"]:
+			if state == "block":
+				ui.show_grid(DuelUI.Rows.TOP, false, false)
+			else:
+				ui.show_menu("fácil")
+			for ti: int in texts.size():
+				var t: String = texts[ti]
+				ui.prompt(t)
+				await _wait(0.1)
+				var pl2: Label = ui.prompt_label()
+				var pr2: Rect2 = pl2.get_global_rect()
+				var n: int = pl2.get_line_count()
+				var where2: String = "%s/%s/%d car." % ["zurdo" if left else "diestro", state, t.length()]
+				_check(n == [3, 3, 1, 2][ti], "%s: %d renglones (se esperaban %d)" % [where2, n, [3, 3, 1, 2][ti]])
+				_check(pl2.get_visible_line_count() == n, "%s: el aviso se corta (%d de %d renglones visibles)" % [where2, pl2.get_visible_line_count(), n])
+				_check(pr2.size.y >= n * float(pl2.get_line_height()) , "%s: la caja no cabe en su contenido %s" % [where2, pr2])
+				_check(Rect2(Vector2.ZERO, host.size).encloses(pr2), "%s: el aviso se sale %s" % [where2, pr2])
+				var hp2: Vector2 = ui.player_hud().get_global_transform() * ui.player_hud().pivot()
+				var reach2: float = 500.0 if state == "block" else 506.0
+				_check(absf(pr2.end.y - (hp2.y - reach2 - 12.0)) < 1.0, "%s: el aviso no termina 12 px sobre el radio %f" % [where2, reach2])
+				_check(Vector2(pr2.position.x if not left else pr2.end.x, pr2.end.y).distance_to(hp2) > reach2, "%s: el aviso toca el aro" % where2)
 	ui.say("")
 
 
@@ -638,9 +669,14 @@ func _check_block_qte(ui: DuelUI, host: Control) -> void:
 	ui.show_menu("difícil")
 
 
-## Turno del rival: los 3 sectores de bloqueo ocupan los dos anillos (r 220-450) y
-## no hay celdas de ataque; con las dos filas a la vez el arco queda normal.
+## Turno del rival: los 3 sectores de bloqueo van en el aro de afuera (r 374-500,
+## ~1.6 veces el grosor de 80), los 3 de ataque siguen en el aro de adentro
+## (r 220-340) oscurecidos y sin respuesta, y la línea de PA/PM (r 344-366) queda
+## libre entre los dos. Con las dos filas a la vez el arco queda normal.
 func _check_block_layout(ui: DuelUI, host: Control) -> void:
+	_check(is_equal_approx(ArcMenu.RING_IN[4], 374.0) and is_equal_approx(ArcMenu.RING_OUT[4], 500.0), "bloqueo: el aro no es r 374-500")
+	var thick: float = (ArcMenu.RING_OUT[4] - ArcMenu.RING_IN[4]) / (ArcMenu.RING_OUT[1] - ArcMenu.RING_IN[1])
+	_check(thick > 1.5 and thick < 1.7, "bloqueo: el grosor no es ~1.6 veces (%f)" % thick)
 	for left: bool in [false, true]:
 		ui.left_handed = left
 		ui.apply_hand()
@@ -649,74 +685,171 @@ func _check_block_layout(ui: DuelUI, host: Control) -> void:
 		ui.show_grid(DuelUI.Rows.TOP, false, false)
 		await _wait(0.5)
 		var pivot: Vector2 = arc.get_global_transform() * arc.pivot()
-		_check(arc.entry_count() == 3, "%s: bloqueo: %d sectores (deberían ser 3)" % [tag, arc.entry_count()])
+		_check(arc.entry_count() == 6, "%s: bloqueo: %d sectores (3 de bloqueo + 3 de ataque)" % [tag, arc.entry_count()])
+		# Las barritas de PA/PM no se solapan con el aro de bloqueo ni con el de ataque.
+		var seg: Vector2 = ui.player_hud()._geo().seg
+		_check(seg.y < ArcMenu.RING_IN[4] and seg.x > ArcMenu.RING_OUT[0], "%s: bloqueo: las barritas (r %s) se solapan con los aros" % [tag, seg])
+		for kind: StringName in [&"pa", &"pm"]:
+			for i: int in ui.player_hud().pip_count(kind):
+				var sr: Rect2 = ui.player_hud().segment_rect_global(kind, i)
+				for c: Vector2 in [sr.position, sr.end, Vector2(sr.position.x, sr.end.y), Vector2(sr.end.x, sr.position.y)]:
+					_check(c.distance_to(pivot) < 500.0, "%s: bloqueo: la barrita %s %d se sale %s" % [tag, kind, i, sr])
 		var xs: Array[float] = []
 		for side: int in 3:
+			var idx: int = ui._block_index(side)
+			_check(idx >= 0 and int(arc._entries[idx].ring) == 4, "%s: bloqueo: el lado %d no usa el aro 4" % [tag, side])
 			var pt: Vector2 = ui.point_for(&"cell", side)
 			xs.append(pt.x)
 			var r: float = pt.distance_to(pivot)
-			_check(r > ArcMenu.RING_IN[4] and r < ArcMenu.RING_OUT[4], "%s: bloqueo: el lado %d cae en r=%f, fuera del sector alto" % [tag, side, r])
+			_check(is_equal_approx(r, 437.0), "%s: bloqueo: point_for(cell,%d) no apunta al centro del sector (r=%f)" % [tag, side, r])
 			_events.clear()
 			await _tap(pt)
 			_check(_events == [[&"cell", side]], "%s: bloqueo: tocar el lado %d emitió %s" % [tag, side, _events])
-			# También se toca en el anillo interior y en el exterior (antes solo el exterior).
 			var dir: Vector2 = (pt - pivot).normalized()
-			for rr: float in [240.0, 430.0]:
+			for rr: float in [385.0, 490.0]:
 				_events.clear()
 				await _tap(pivot + dir * rr)
 				_check(_events == [[&"cell", side]], "%s: bloqueo: tocar el lado %d a r=%f emitió %s" % [tag, side, rr, _events])
+			# Entre los dos aros (donde van las barritas) no hay toque.
+			_events.clear()
+			await _tap(pivot + dir * 357.0)
+			_check(_events.is_empty(), "%s: bloqueo: tocar la línea de PA/PM emitió %s" % [tag, _events])
 		_check(xs[0] < xs[1] and xs[1] < xs[2], "%s: bloqueo: orden izq/centro/der %s" % [tag, xs])
+		# Celdas de ataque: están en el aro de adentro, apagadas, y no emiten.
 		for cell: int in [3, 4, 5]:
-			_check(ui.point_for(&"cell", cell).x < -500.0, "%s: bloqueo: la celda de ataque %d existe" % [tag, cell])
-		# Sin celdas de ataque: tocar donde estaba el anillo interior de ataque no emite nada
-		# fuera de los sectores de bloqueo (aquí caería dentro del sector alto, es bloqueo).
-		# La carga y la ventana perfecta se dibujan sobre el sector alto.
+			var idx: int = ui._arc_map.find([&"cell", cell])
+			_check(idx >= 0 and int(arc._entries[idx].ring) == 0 and bool(arc._entries[idx].disabled), "%s: bloqueo: la celda de ataque %d no está apagada en el aro de adentro" % [tag, cell])
+			var pt: Vector2 = ui.point_for(&"cell", cell)
+			var r: float = pt.distance_to(pivot)
+			_check(r > 220.0 and r < 340.0 and Rect2(Vector2.ZERO, host.size).has_point(pt), "%s: bloqueo: la celda de ataque %d cae en r=%f" % [tag, cell, r])
+			_events.clear()
+			await _tap(pt)
+			_check(_events.is_empty(), "%s: bloqueo: la celda de ataque %d emitió %s" % [tag, cell, _events])
+		# Sin franja "Terminar turno" (r 458-500) que choque con el aro.
+		_check(not ui.player_hud().strip, "%s: bloqueo: hay franja en el turno del rival" % tag)
+		for e: Dictionary in arc._entries:
+			_check(int(e.ring) != 3, "%s: bloqueo: hay una franja de Terminar turno" % tag)
+		# La carga y la ventana perfecta se dibujan sobre el sector nuevo.
 		ui.block_telegraph(1, 1.0, 0.25)
 		await _wait(0.2)
-		var idx: int = ui._block_index(1)
-		_check(idx >= 0 and int(ui._arc._entries[idx].ring) == 4, "%s: bloqueo: la carga no usa el sector alto" % tag)
+		var cidx: int = ui._block_index(1)
+		_check(cidx >= 0 and int(arc._entries[cidx].ring) == 4, "%s: bloqueo: la carga no usa el sector de bloqueo" % tag)
 		ui.clear_telegraph()
-		# Las barritas de PA/PM están en una capa encima del arco.
+		# Las barritas de PA/PM siguen en una capa encima del arco.
 		var bars: Control = ui.player_hud().overlay()
 		_check(bars.get_parent() == ui and bars.get_index() > arc.get_index(), "%s: las barras de PA/PM no van encima del arco" % tag)
-		# Con las dos filas: el arco normal de 6 celdas.
+		# Con la franja de terminar turno el bloqueo no se agranda (chocaría con r 458-500).
+		ui.show_grid(DuelUI.Rows.TOP, false, true)
+		_check(int(arc._entries[ui._arc_map.find([&"cell", 0])].ring) == 1, "%s: con franja el bloqueo debería quedar en el aro 1" % tag)
+		# Con las dos filas: el arco normal de 6 celdas, bloqueo en el aro 1.
 		ui.show_grid(DuelUI.Rows.BOTH, false, false)
 		_check(arc.entry_count() == 6, "%s: BOTH debería dejar 6 celdas, hay %d" % [tag, arc.entry_count()])
+		_check(int(arc._entries[ui._arc_map.find([&"cell", 0])].ring) == 1, "%s: BOTH: el bloqueo debería quedar en el aro 1" % tag)
 		ui.show_grid(DuelUI.Rows.BOTTOM, false, false)
 		_check(arc.entry_count() == 6, "%s: BOTTOM debería dejar 6 celdas, hay %d" % [tag, arc.entry_count()])
-		# set_rows cambia de layout sin volver a mostrar la cuadrícula.
+		# set_rows cambia de aro sin volver a mostrar la cuadrícula.
 		ui.show_grid(DuelUI.Rows.BOTH, false, false)
 		ui.set_rows(DuelUI.Rows.TOP)
-		_check(arc.entry_count() == 3, "%s: set_rows(TOP) no pasó al bloqueo" % tag)
+		_check(arc.entry_count() == 6 and int(arc._entries[ui._arc_map.find([&"cell", 0])].ring) == 4, "%s: set_rows(TOP) no pasó al aro de bloqueo" % tag)
 		ui.set_rows(DuelUI.Rows.BOTTOM)
-		_check(arc.entry_count() == 6, "%s: set_rows(BOTTOM) no volvió a 6 celdas" % tag)
+		_check(arc.entry_count() == 6 and int(arc._entries[ui._arc_map.find([&"cell", 0])].ring) == 1, "%s: set_rows(BOTTOM) no volvió al aro 1" % tag)
 		# Las canciones (neutral) en TOP no son bloqueo.
 		ui.show_grid(DuelUI.Rows.TOP, false, false, true)
-		_check(arc.entry_count() == 6, "%s: la canción cambió de layout" % tag)
+		_check(arc.entry_count() == 6 and int(arc._entries[0].ring) in [0, 1], "%s: la canción cambió de layout" % tag)
 	ui.show_menu("difícil")
 
 
-## La flecha del aviso: existe, cambia con retarget y no marca el tiempo.
+## Fila de casillas del aviso: preview crea la fila, telegraph marca la actual,
+## retarget cambia la flecha, un golpe suelto es una sola casilla y la fila se
+## oculta al terminar (sin desaparecer entre golpes de un combo).
 func _check_telegraph(ui: DuelUI) -> void:
 	var tv: TelegraphView = ui.telegraph_view()
-	_check(tv.arrow_side() == -1, "flecha: hay flecha antes del aviso")
-	ui.telegraph(2, 1.0, 0.25, false)
-	_check(tv.arrow_side() == 2 and not tv.is_feint(), "flecha: no marcó el lado 2")
+	ui.show_grid(DuelUI.Rows.TOP, false, false)
 	await _wait(0.3)
-	_check(tv.arrow_side() == 2, "flecha: cambió sola")
+	_check(tv.arrow_side() == -1 and tv.cell_count() == 0 and not tv.row_visible(), "fila: hay casillas antes del aviso")
+	# Ya no hay flecha grande flotante: ni constantes ni dibujo fuera de la fila.
+	var consts: Dictionary = (tv.get_script() as GDScript).get_script_constant_map()
+	_check(not consts.has("ARROW_Y"), "fila: sigue la flecha grande flotante (ARROW_Y)")
 	for prop: Dictionary in tv.get_property_list():
-		_check(not String(prop.name) in ["_elapsed", "_windup", "_perfect"], "flecha: el telegrafiado todavía marca tiempo (%s)" % prop.name)
-	ui.telegraph(0, 1.0, 0.25, true)
-	_check(tv.arrow_side() == 0 and tv.is_feint(), "flecha: la finta no se marcó")
-	ui.retarget(1)
-	_check(tv.arrow_side() == 1 and not tv.is_feint(), "flecha: retarget no la cambió")
-	var sides: Array[int] = [0, 2, 1]
+		_check(not String(prop.name) in ["_elapsed", "_windup", "_perfect"], "fila: el telegrafiado todavía marca tiempo (%s)" % prop.name)
+	# Combo de 2 golpes.
+	var sides: Array[int] = [2, 0]
 	ui.preview(sides)
-	_check(tv.preview_sides() == sides, "flecha: la vista previa del combo")
+	_check(tv.cell_count() == 2 and tv.preview_sides() == sides, "fila: preview de 2 lados no creó 2 casillas (%d)" % tv.cell_count())
+	_check(tv.combo_text() == "COMBO x2" and tv.current_index() == -1, "fila: texto de combo o casilla actual tras el preview")
+	await _wait(0.3)
+	var host_h: float = ui.size.y
+	var row: Rect2 = tv.row_rect()
+	var t0: Rect2 = tv.tile_rect(0)
+	var t1: Rect2 = tv.tile_rect(1)
+	_check(is_equal_approx(t0.size.x, 100.0) and is_equal_approx(t0.size.y, 100.0), "fila: la casilla no mide 100 px %s" % t0)
+	_check(absf((t0.get_center().y) / host_h - 0.32) < 0.02, "fila: el alto de la fila no está en ~32%% (%f)" % (t0.get_center().y / host_h))
+	_check(absf((t0.position.x + t1.end.x) * 0.5 - ui.size.x * 0.5) < 1.0, "fila: no está centrada")
+	_check(t0.end.x < t1.position.x, "fila: las casillas se tocan")
+	_check(ui.get_rect().encloses(row), "fila: se sale de la pantalla %s" % row)
+	# Golpe 1: su casilla es la actual; la 2 se atenúa.
+	ui.telegraph(2, 1.0, 0.25, false)
+	_check(tv.current_index() == 0 and tv.arrow_side() == 2 and not tv.is_feint(), "fila: telegraph no marcó la casilla 1")
+	_check(tv.cell_side(0) == 2 and tv.cell_side(1) == 0 and not tv.cell_resolved(0), "fila: lados de las casillas")
+	await _wait(0.3)
+	_check(tv.arrow_side() == 2 and tv.row_visible(), "fila: cambió sola")
+	# Impacto: la casilla 1 queda resuelta y la fila sigue (hay golpes por venir).
 	ui.clear_telegraph()
-	_check(tv.arrow_side() == -1, "flecha: clear_telegraph no la quitó")
+	ui.block_feedback(2, &"normal")
+	_check(tv.cell_resolved(0) and tv.cell_result(0) == &"normal" and tv.current_index() == -1, "fila: el golpe 1 no quedó resuelto")
+	await _wait(1.2)
+	_check(tv.row_visible() and tv.cell_count() == 2, "fila: desapareció entre golpes del combo")
+	# Golpe 2 con finta: casilla 2 actual, "?" mientras dure; retarget cambia la flecha.
+	ui.telegraph(0, 1.0, 0.25, true)
+	_check(tv.current_index() == 1 and tv.is_feint(), "fila: la finta no se marcó en la casilla 2")
+	ui.retarget(1)
+	_check(tv.cell_side(1) == 1 and tv.arrow_side() == 1 and not tv.is_feint(), "fila: retarget no cambió la flecha")
+	ui.clear_telegraph()
+	_check(tv.cell_resolved(1) and tv.cell_resolved(0), "fila: el golpe 2 no quedó resuelto")
+	await _wait(0.4)
+	_check(tv.row_visible(), "fila: se ocultó antes de HIDE_DELAY")
 	await _wait(1.0)
-	_check(tv.preview_sides().is_empty() and not tv.is_processing(), "flecha: la vista previa no se apagó")
+	_check(not tv.row_visible() and tv.cell_count() == 0 and not tv.is_processing(), "fila: no se ocultó al terminar el combo")
+	# Golpe suelto: una sola casilla, sin texto de combo; finta con "?".
+	ui.telegraph(1, 1.0, 0.25, true)
+	_check(tv.cell_count() == 1 and tv.combo_text().is_empty() and tv.current_index() == 0, "fila: el golpe suelto no creó 1 casilla sin combo")
+	_check(tv.is_feint() and tv.arrow_side() == 1, "fila: la finta suelta no se marcó")
+	_check(tv.preview_sides().is_empty(), "fila: un golpe suelto tiene preview")
+	await _wait(0.3)
+	_check(absf(tv.tile_rect(0).get_center().x - ui.size.x * 0.5) < 1.0, "fila: la casilla suelta no está centrada")
+	ui.clear_telegraph()
+	await _wait(1.2)
+	_check(not tv.row_visible() and tv.cell_count() == 0, "fila: el golpe suelto no ocultó la fila")
+	# Un golpe extra tras un combo (sin preview) arma una fila nueva de una casilla.
+	ui.preview([0, 1] as Array[int])
+	ui.telegraph(0, 1.0, 0.25)
+	ui.clear_telegraph()
+	ui.telegraph(1, 1.0, 0.25)
+	ui.clear_telegraph()
+	await _wait(0.2)
+	ui.telegraph(2, 1.0, 0.25)
+	_check(tv.cell_count() == 1 and tv.current_index() == 0 and tv.combo_text().is_empty(), "fila: el golpe extra no armó una casilla nueva")
+	# Sin golpe en curso, clear_telegraph (inicio o fin del duelo) oculta la fila.
+	ui.clear_telegraph()
+	ui.clear_telegraph()
+	await _wait(0.5)
+	_check(not tv.row_visible(), "fila: clear_telegraph sin golpe no la ocultó")
+	# El seguro: un preview que nunca recibe golpes se funde solo.
+	ui.preview([1, 2] as Array[int])
+	await _wait(TelegraphView.IDLE_HIDE + 0.6)
+	_check(not tv.row_visible(), "fila: el preview sin golpes no se fundió")
+	# Cambiar de menú oculta la fila; el cartel final también.
+	ui.preview([1, 2] as Array[int])
+	ui.show_menu("difícil")
+	await _wait(0.5)
+	_check(not tv.row_visible(), "fila: show_menu no la ocultó")
+	ui.telegraph(1, 1.0, 0.25)
+	ui.banner("¡VICTORIA!")
+	_check(not tv.row_visible(), "fila: el cartel final no la ocultó")
+	ui.banner("")
+	# La fila queda entre los carteles (bajo ellos) y sobre el HUD.
+	_check(tv.get_index() > ui.player_hud().overlay().get_index() and tv.get_index() < ui.end_banner().get_index() and tv.get_index() < ui.turn_banner().get_index(), "fila: orden de capas incorrecto")
+	ui.clear_telegraph()
 
 
 ## Cartel final a pantalla completa: HUD fuera, velo de borde a borde y notas dentro.

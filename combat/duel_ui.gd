@@ -6,7 +6,7 @@ extends Control
 ##   │◜LOBO◝ ¡aviso!     │  arriba: dial del rival (esquina contraria a la mano)
 ##   │ Cargando…         │  y el aviso de turno a su lado
 ##   │  ( "La última…" ) │  globo con lo que dice el rival
-##   │      ↑            │  centro: el rival y la flecha del lado de su ataque
+##   │   [→][←] COMBO x2 │  fila de casillas con el lado de cada golpe, sobre el rival
 ##   │                   │
 ##   │      ᚠ ᚢ ᚦ  (canción)│  fila de runas (solo al tocar una canción)
 ##   │              ◜◜◜◜ │  el arco de tu mano (menú, ataque, hechizos...)
@@ -52,6 +52,10 @@ const PROMPT_W: float = 440.0
 const PROMPT_GAP: float = 12.0
 const PROMPT_SIZE: int = 22
 const PROMPT_EDGE: float = 8.0
+## Renglones máximos del aviso: la caja crece hasta este tope (ver _layout_prompt).
+const PROMPT_LINES: int = 3
+## Radio exterior del bloqueo del turno del rival (ArcMenu.RING_OUT[4]).
+const BLOCK_REACH: float = 500.0
 ## Números flotantes: tamaño del número y del resto del texto.
 const FLOAT_NUM_SIZE: int = 44
 const FLOAT_WORD_SIZE: int = 26
@@ -224,6 +228,7 @@ func say(text: String) -> void:
 	_bubble.top_y = _dial.bubble_top()
 	_bubble.say(spoken)
 	_bubble.narrate(narration)
+	_sync_row_top()
 
 
 ## El aviso va como una línea discreta justo encima del arco del jugador.
@@ -316,6 +321,7 @@ func set_rows(rows: Rows) -> void:
 		return
 	if _block_layout() != was_block:
 		_build_grid_arc(false)
+		_layout_prompt()
 		return
 	for cell: int in 6:
 		var idx: int = _arc_map.find([&"cell", cell])
@@ -323,10 +329,11 @@ func set_rows(rows: Rows) -> void:
 			_arc.set_entry_disabled(idx, not _row_on(rows, cell))
 
 
-## Turno del rival (solo la fila de bloqueo, no canción): los 3 sectores de
-## bloqueo ocupan los dos anillos y no hay celdas de ataque.
+## Turno del rival (solo la fila de bloqueo, no canción, sin franja): los 3
+## sectores de bloqueo van en el aro de afuera, más grueso (r 374-500); los de
+## ataque se quedan en el aro de adentro, apagados.
 func _block_layout() -> bool:
-	return _grid_arc and _g_cells and not _g_neutral and _g_rows == Rows.TOP
+	return _grid_arc and _g_cells and not _g_neutral and _g_rows == Rows.TOP and not _g_end
 
 
 func _row_on(rows: Rows, cell: int) -> bool:
@@ -343,6 +350,7 @@ func _reset_arc() -> void:
 	_arc_map.clear()
 	_hud.strip = false
 	_song.hide()
+	_telegraph.hide_row()
 	_end_arc_fade()
 	_stop_charge()
 	_unlock()
@@ -354,19 +362,15 @@ func _reset_arc() -> void:
 func _build_grid_arc(animate: bool) -> void:
 	var entries: Array[Dictionary] = []
 	_arc_map.clear()
-	if _block_layout():
-		# Un sector alto por lado (anillo 4 = anillos 0 y 1 juntos).
-		for d: int in 3:
-			var span: Vector2 = GRID_SPANS[2 - d if left_handed else d]
-			entries.append({"text": "", "ring": 4, "a0": span.x, "a1": span.y, "disabled": false,
-					"color": CombatStyle.BLOCK, "icon": &"shield", "arrow": GRID_DIRS[d]})
-			_arc_map.append([&"cell", d])
+	# En turno del rival el bloqueo va en el aro 4 (r 374-500) en vez del 1.
+	var wide: bool = _block_layout()
 	# En zurdo el arco se espeja: se invierte el orden para que "izq" siga a la izquierda.
-	for ring: int in (0 if _block_layout() else 2):
+	for ring: int in 2:
 		for d: int in 3:
 			var span: Vector2 = GRID_SPANS[2 - d if left_handed else d]
 			var cell: int = d + (3 if ring == 0 else 0)
-			var e: Dictionary = {"text": "", "ring": ring, "a0": span.x, "a1": span.y,
+			var e: Dictionary = {"text": "", "ring": 4 if (wide and ring == 1) else ring,
+					"a0": span.x, "a1": span.y,
 					"disabled": not _row_on(_g_rows, cell)}
 			if _g_neutral:
 				e.color = CombatStyle.RUNE_STONE
@@ -497,7 +501,7 @@ func _spell_travel() -> float:
 	return SpellFx.SPELL_TRAVEL
 
 
-## Para las pruebas: la flecha del aviso del rival.
+## Para las pruebas: la fila de casillas del aviso del rival.
 func telegraph_view() -> TelegraphView:
 	return _telegraph
 
@@ -520,9 +524,12 @@ func _update_pulse() -> void:
 	_arc.set_pulse(idx)
 
 
-## Flecha roja sobre el rival con el lado del golpe (no marca el tiempo: eso lo
-## hace la carga del sector). feint = flecha morada con "?": va a cambiar de lado.
+## Aviso del golpe: la casilla del golpe actual de la fila del centro se
+## ilumina con la flecha del lado (no marca el tiempo: eso lo hace la carga del
+## sector). Sin preview es una sola casilla. feint = flecha morada con "?": va a
+## cambiar de lado.
 func telegraph(side: int, windup: float, perfect_window: float, feint: bool = false) -> void:
+	_sync_row_top()
 	_telegraph.start(side, windup, perfect_window, feint)
 
 
@@ -534,14 +541,29 @@ func retarget(side: int) -> void:
 		_push_charge()
 
 
-## Antes de un combo: muestra los lados en orden (1, 2, 3).
+## Antes de un combo: muestra la fila completa de casillas (1, 2, 3).
 func preview(sides: Array[int]) -> void:
+	_sync_row_top()
 	_telegraph.preview(sides)
 
 
+## Fin de un golpe (Duel lo llama en cada impacto): resuelve la casilla actual;
+## la fila se oculta sola al terminar el último golpe (ver TelegraphView).
 func clear_telegraph() -> void:
 	_telegraph.stop()
 	_stop_charge()
+
+
+## La fila no debe pisar el globo ni la narración del rival (quedan arriba).
+func _sync_row_top() -> void:
+	var bottom: float = 0.0
+	var box: Rect2 = _bubble.box_rect()
+	if box.size != Vector2.ZERO:
+		bottom = box.end.y + SpeechBubble.TAIL_H
+	var narr: Rect2 = _bubble.narration_rect()
+	if narr.size != Vector2.ZERO:
+		bottom = maxf(bottom, narr.end.y)
+	_telegraph.top_limit = bottom + 10.0 if bottom > 0.0 else 0.0
 
 
 # --- QTE de bloqueo -----------------------------------------------------------
@@ -575,6 +597,7 @@ func block_press(side: int, accepted: bool) -> void:
 
 ## Resultado del golpe: &"perfect", &"normal" o &"fail". Termina la carga.
 func block_feedback(side: int, kind: StringName) -> void:
+	_telegraph.note_result(kind)
 	_stop_charge()
 	_unlock()
 	_arc.set_selected(-1)
@@ -864,6 +887,7 @@ func banner(text: String) -> void:
 		return
 	_ending = true
 	_turn_banner.call("clear")
+	_telegraph.hide_row(true)
 	_end_arc_fade()
 	if _arc.visible:
 		_arc_fade = create_tween()
@@ -971,11 +995,6 @@ func point_for(kind: StringName, value: int) -> Vector2:
 # --- Construcción -------------------------------------------------------------
 
 func _build() -> void:
-	_telegraph = TelegraphView.new()
-	_telegraph.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_telegraph.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_telegraph)
-
 	var root: VBoxContainer = VBoxContainer.new()
 	_root = root
 	root.sort_children.connect(_layout_prompt)
@@ -990,7 +1009,7 @@ func _build() -> void:
 	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_prompt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_prompt.max_lines_visible = 2
+	_prompt.max_lines_visible = PROMPT_LINES
 	_prompt.add_theme_font_size_override("font_size", PROMPT_SIZE)
 	_prompt.add_theme_color_override("font_outline_color", CombatStyle.OUTLINE)
 	_prompt.add_theme_constant_override("outline_size", 8)
@@ -1032,6 +1051,12 @@ func _build() -> void:
 	_hud_bars = _hud.overlay()
 	add_child(_hud_bars)
 
+	# Fila de casillas del aviso: sobre el HUD y bajo los carteles (viñeta, final, turno).
+	_telegraph = TelegraphView.new()
+	_telegraph.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_telegraph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_telegraph)
+
 	_vignette = _VIGNETTE.new()
 	add_child(_vignette)
 
@@ -1065,21 +1090,28 @@ func _layout_top() -> void:
 	if _dial == null:
 		return
 	_bubble.top_y = _dial.bubble_top()
+	_sync_row_top()
 	_layout_prompt()
 
 
-## El aviso: una línea discreta (máx. 2 renglones, 440 px) centrada del lado de
+## El aviso: una línea discreta (hasta 3 renglones, 440 px) centrada del lado de
 ## la mano. Su borde de abajo queda 12 px sobre el punto más alto de la base de
-## piedra del jugador. La canción (fila de runas) va justo encima.
+## piedra del jugador (o del bloqueo, r 500, en el turno del rival). La altura se
+## calcula con los renglones reales del texto (alto de línea + interlineado), así
+## nunca se corta. La canción (fila de runas) va justo encima.
 func _layout_prompt() -> void:
 	if _prompt == null or _hud == null:
 		return
-	var font: Font = _prompt.get_theme_default_font()
-	var h: float = ceilf(font.get_height(PROMPT_SIZE)) * 2.0 + 8.0
 	var w: float = minf(PROMPT_W, size.x - PROMPT_EDGE * 2.0)
 	var k: float = ArcMenu.scale_for(size.x)
-	var bottom: float = size.y - PlayerHud.BOTTOM_MARGIN - (PlayerHud.STRIP_R if _hud.strip else 462.0) * k - PROMPT_GAP
+	var reach: float = PlayerHud.STRIP_R if _hud.strip else (BLOCK_REACH if _block_layout() else 462.0)
+	var bottom: float = size.y - PlayerHud.BOTTOM_MARGIN - reach * k - PROMPT_GAP
 	var x0: float = size.x - PROMPT_EDGE - w if not left_handed else PROMPT_EDGE
+	# Con el ancho ya puesto el Label reparte el texto; se cuentan los renglones.
+	var line_h: float = float(_prompt.get_line_height() + _prompt.get_theme_constant("line_spacing"))
+	_prompt.size = Vector2(w, line_h * PROMPT_LINES + 8.0)
+	var lines: int = clampi(_prompt.get_line_count(), 1, PROMPT_LINES)
+	var h: float = ceilf(line_h * lines) + 8.0
 	_prompt.position = Vector2(x0, bottom - h)
 	_prompt.size = Vector2(w, h)
 	_song.size = Vector2(w, SONG_H)

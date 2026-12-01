@@ -7,7 +7,8 @@ extends Control
 ## Cada entrada es un sector anular: {text, color, ring, a0, a1, disabled} y,
 ## opcionalmente, {icon: &"sword"/&"shield"/&"back", arrow: &"izq"/&"centro"/&"der",
 ## font_max, hint: línea chica bajo el texto, rune: 0-5 = runa de canción}. Anillos 0 y 1: los de siempre; 2 = botón central (disco r 0-118);
-## 3 = franja exterior (r 458-500); 4 = sector alto del bloqueo (r 220-450).
+## 3 = franja exterior (r 458-500); 4 = sector de bloqueo del turno del rival (r 374-500, aro de afuera,
+## 1.6 veces el grosor de un anillo; deja libre la línea de PA/PM, r 344-366).
 ## Ángulos en grados medidos desde el pivote P, para mano derecha: 180 apunta a
 ## la izquierda y 270 hacia arriba. En zurdo todo se espeja en horizontal.
 ## Reacciona al TOCAR (no al soltar), igual que los botones de DuelUI.
@@ -15,12 +16,13 @@ extends Control
 signal pressed(index: int)
 
 ## Radios de cada anillo (0 = interior, el más usado; 1 = exterior).
-## El anillo 4 es el sector alto del bloqueo: ocupa los anillos 0 y 1 juntos.
-const RING_IN: Array[float] = [220.0, 370.0, 0.0, 458.0, 220.0]
-const RING_OUT: Array[float] = [340.0, 450.0, 118.0, 500.0, 450.0]
+## El anillo 4 es el bloqueo del turno del rival: reemplaza al anillo 1 con un
+## aro más grueso (374-500). En ese turno no hay franja "Terminar turno" (458-500).
+const RING_IN: Array[float] = [220.0, 370.0, 0.0, 458.0, 374.0]
+const RING_OUT: Array[float] = [340.0, 450.0, 118.0, 500.0, 500.0]
 ## Radio (sin escalar) del ícono y de la flecha en cada anillo.
-const ICON_R: Array[float] = [262.0, 395.0, 70.0, 479.0, 290.0]
-const ARROW_R: Array[float] = [305.0, 428.0, 70.0, 479.0, 390.0]
+const ICON_R: Array[float] = [262.0, 395.0, 70.0, 479.0, 415.0]
+const ARROW_R: Array[float] = [305.0, 428.0, 70.0, 479.0, 463.0]
 const RING_COUNT: int = 5
 ## Cuánto aguantan los toques fuera del sector (px): los huecos van al vecino.
 const HIT_TOLERANCE: float = 16.0
