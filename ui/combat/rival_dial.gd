@@ -293,6 +293,11 @@ func _outline(pts: PackedVector2Array, color: Color, w: float) -> void:
 	draw_polyline(o, color, w, true)
 
 
+## Centro global de la gema del dial.
+func gem_global() -> Vector2:
+	return get_global_transform() * _pt(GEM_R * _scale(), MID_A)
+
+
 func _draw_gem(k: float) -> void:
 	var c: Vector2 = _pt(GEM_R * k, MID_A)
 	var s: float = GEM_SIZE * k

@@ -418,8 +418,8 @@ func spell_result(index: int, ok: bool) -> void:
 	add_child(fx)
 	fx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var d: RivalDial = rival_dial()
-	var target: Vector2 = d.get_global_transform() * d.pivot() if d != null else size * 0.5
-	fx.start(runes, rects, ok, target, d.dial_radius() if d != null else 120.0)
+	var target: Vector2 = d.gem_global() if d != null else size * 0.5
+	fx.start(runes, rects, ok, target, ArcMenu.scale_for(size.x))
 	_spell_fx = fx
 	hide_song()
 

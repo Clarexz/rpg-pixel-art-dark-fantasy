@@ -26,7 +26,7 @@ var _ok: bool = true
 var _runes: Array = []
 var _rects: Array[Rect2] = []
 var _target: Vector2 = Vector2.ZERO
-var _target_r: float = 120.0
+var _k: float = 1.0
 var _t: float = 0.0
 var _running: bool = false
 var _ctrl: Array[Vector2] = []
@@ -40,13 +40,13 @@ func _init() -> void:
 
 
 ## runes: índices de runa; rects: rectángulo global de cada ficha; target:
-## centro global del dial del rival; target_r: su radio.
-func start(runes: Array, rects: Array[Rect2], ok: bool, target: Vector2, target_r: float) -> void:
+## gema global del dial del rival; k: escala de la UI.
+func start(runes: Array, rects: Array[Rect2], ok: bool, target: Vector2, k: float) -> void:
 	_runes = runes
 	_rects = rects
 	_ok = ok
 	_target = target
-	_target_r = target_r
+	_k = k
 	_t = 0.0
 	_running = true
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -156,13 +156,22 @@ func _draw_flight() -> void:
 			draw_circle(p, sz * 0.75, Color(GOLD, 0.22))
 			draw_circle(p, sz * 0.5, Color(1, 0.95, 0.7, 0.18))
 			CombatStyle.draw_rune(self, int(_runes[i]), p, sz, GOLD)
+	# Destello propio de cada runa al llegar.
+	for i: int in _runes.size():
+		var f: float = clampf((_t - travel) / FLASH_TIME, 0.0, 1.0)
+		if _t >= travel and f < 1.0:
+			var spark: float = 1.0 - f
+			var jitter: Vector2 = Vector2.from_angle(i * 2.1) * 14.0 * _k
+			var sp: Vector2 = _target + jitter * (0.4 + f)
+			draw_circle(sp, 10.0 * _k * (1.0 + f), Color(1, 0.95, 0.7, 0.8 * spark))
+			for ang: int in 4:
+				var d: Vector2 = Vector2.from_angle(ang * PI * 0.5 + PI * 0.25 + i) * (8.0 + 22.0 * f) * _k
+				draw_line(sp, sp + d, Color(GOLD, spark), 2.5)
 	if _t >= travel:
 		var f: float = clampf((_t - travel) / FLASH_TIME, 0.0, 1.0)
-		var rad: float = lerpf(_target_r * 0.25, _target_r * 0.9, 1.0 - pow(1.0 - f, 2.0))
 		var a: float = 1.0 - f
-		draw_circle(_target, rad, Color(GOLD, 0.25 * a))
-		draw_arc(_target, rad, 0.0, TAU, 48, Color(GOLD, a), lerpf(8.0, 2.0, f), true)
-		draw_arc(_target, rad * 0.75, 0.0, TAU, 48, Color(1, 0.95, 0.7, a * 0.6), 3.0, true)
+		draw_circle(_target, lerpf(30.0, 60.0, f) * _k, Color(1.0, 0.92, 0.55, 0.7 * a))
+		draw_arc(_target, lerpf(20.0, 110.0, f) * _k, 0.0, TAU, 64, Color(GOLD, a), 6.0 * _k, true)
 
 
 func _draw_break() -> void:
