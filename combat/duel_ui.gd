@@ -83,6 +83,7 @@ var _bubble: SpeechBubble
 var _prompt: Label
 var _hud: PlayerHud
 var _song: SongDisplay
+var _spell_fx: SpellFx
 var _arc: ArcMenu
 var _telegraph: TelegraphView
 var _flash: ColorRect
@@ -228,6 +229,10 @@ func show_menu(flee_hint: String = "") -> void:
 		if i == 3 and not flee_hint.is_empty():
 			e.text = "HUIR\n(%s)" % flee_hint
 		entries.append(e)
+	# La franja "Terminar turno" (índice 4, no es un sector de ARC).
+	entries.append({"text": "TERMINAR TURNO", "color": CombatStyle.NEUTRAL, "ring": 3,
+			"a0": END_SPAN.x, "a1": END_SPAN.y, "disabled": false, "font_max": 18})
+	_hud.strip = true
 	_arc.left_handed = left_handed
 	_arc.set_entries(entries, true)
 	_arc.show()
@@ -389,6 +394,49 @@ func show_song(song: Array, done: int, hints: bool) -> void:
 	_song.queue_redraw()
 	_layout_prompt()
 	_update_pulse()
+
+
+## Resultado de la canción: las runas vuelan al dial del rival (ok) o se
+## rompen (no ok). `index` (el hechizo) se guarda por si acaso; no se dibuja.
+func spell_result(index: int, ok: bool) -> void:
+	var runes: Array = _song.song.duplicate()
+	if runes.is_empty():
+		runes = [0, 1, 2]
+	var rects: Array[Rect2] = []
+	var w: float = SongDisplay.row_width(runes.size())
+	var x0: float = (_song.size.x - w) * 0.5
+	var y0: float = (_song.size.y - SongDisplay.TILE) * 0.5
+	var origin: Vector2 = _song.get_global_transform().origin
+	for i: int in runes.size():
+		rects.append(Rect2(origin + Vector2(x0 + i * (SongDisplay.TILE + SongDisplay.TILE_GAP), y0),
+				Vector2(SongDisplay.TILE, SongDisplay.TILE)))
+	if is_instance_valid(_spell_fx):
+		_spell_fx.queue_free()
+	var fx: SpellFx = SpellFx.new()
+	fx.spell_index = index
+	fx.travel = _spell_travel()
+	add_child(fx)
+	fx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var d: RivalDial = rival_dial()
+	var target: Vector2 = d.get_global_transform() * d.pivot() if d != null else size * 0.5
+	fx.start(runes, rects, ok, target, d.dial_radius() if d != null else 120.0)
+	_spell_fx = fx
+	hide_song()
+
+
+## Duración del viaje: Duel.SPELL_TRAVEL si existe; si no, la del efecto.
+func _spell_travel() -> float:
+	var duel: Script = load("res://combat/duel.gd") as Script
+	if duel != null:
+		var c: Dictionary = duel.get_script_constant_map()
+		if c.has("SPELL_TRAVEL"):
+			return float(c["SPELL_TRAVEL"])
+	return SpellFx.SPELL_TRAVEL
+
+
+## Para las pruebas: hay un efecto de hechizo en marcha.
+func spell_fx_active() -> bool:
+	return is_instance_valid(_spell_fx) and not _spell_fx.is_queued_for_deletion()
 
 
 func hide_song() -> void:
@@ -772,6 +820,9 @@ func _on_arc_pressed(index: int) -> void:
 	if _grid_arc:
 		if index < _arc_map.size():
 			_emit(_arc_map[index][0] as StringName, _arc_map[index][1] as int)
+		return
+	if index >= ARC.size():
+		_emit(&"end", 0)
 		return
 	_emit(&"menu", index)
 

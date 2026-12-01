@@ -43,7 +43,7 @@ func _run() -> void:
 		var tag: String = "zurdo" if left else "diestro"
 		var arc: ArcMenu = ui.arc_menu()
 		_check(arc.visible, "%s: el arco no se ve" % tag)
-		_check(arc.entry_count() == 4, "%s: el arco no tiene 4 entradas" % tag)
+		_check(arc.entry_count() == 5, "%s: el arco no tiene 5 entradas (4 + franja)" % tag)
 		var pivot: Vector2 = arc.get_global_transform() * arc.pivot()
 		var want_x: float = 0.0 if left else host.size.x
 		_check(is_equal_approx(pivot.x, want_x), "%s: el pivote debería estar en x=%s, está en %s" % [tag, want_x, pivot.x])
@@ -71,6 +71,8 @@ func _run() -> void:
 			_events.clear()
 			await _tap(far)
 			_check(_events.is_empty(), "%s: un toque lejos del arco en %s emitió %s" % [tag, far, _events])
+	await _check_menu_strip(ui)
+	await _check_spell_fx(ui)
 	await _check_grid_arc(ui, host)
 	await _check_lists(ui, host)
 	await _check_song(ui, host)
@@ -172,7 +174,48 @@ func _check_song(ui: DuelUI, host: Control) -> void:
 		ui.hide_song()
 		_check(not ui._song.visible and arc.pulse_index() == -1, "%s: hide_song no limpió" % tag)
 		ui.show_menu("fácil")
-		_check(arc.entry_count() == 4, "%s: show_menu tras canción" % tag)
+		_check(arc.entry_count() == 5, "%s: show_menu tras canción" % tag)
+
+
+## El menú principal también muestra la franja "Terminar turno".
+func _check_menu_strip(ui: DuelUI) -> void:
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		ui.show_menu("fácil")
+		await _wait(0.4)
+		var tag: String = "zurdo" if left else "diestro"
+		_check(ui.player_hud().strip, "%s: show_menu sin franja" % tag)
+		_events.clear()
+		await _tap(ui.arc_menu().point_for(4))
+		_check(_events == [[&"end", 0]], "%s: tocar la franja en el menú emitió %s" % [tag, _events])
+		_events.clear()
+		await _tap(ui.menu_point(1))
+		_check(_events == [[&"menu", 1]], "%s: menu:1 con franja emitió %s" % [tag, _events])
+
+
+## spell_result: runas que vuelan (ok) o se rompen (no ok) y el efecto se libera solo.
+func _check_spell_fx(ui: DuelUI) -> void:
+	for ok: bool in [true, false]:
+		var tag: String = "ok" if ok else "fallo"
+		ui.show_grid(DuelUI.Rows.BOTH, false, false, true)
+		ui.show_song([3, 1, 5], 1, true)
+		await _wait(0.2)
+		_check(not ui.spell_fx_active(), "fx %s: efecto antes de tiempo" % tag)
+		ui.spell_result(0, ok)
+		_check(ui.spell_fx_active(), "fx %s: no se creó el efecto" % tag)
+		_check(not ui._song.visible, "fx %s: la canción sigue visible" % tag)
+		await _wait(0.2)
+		_check(ui.spell_fx_active(), "fx %s: el efecto terminó muy pronto" % tag)
+		await _wait(0.6)
+		_check(not ui.spell_fx_active(), "fx %s: el efecto no se liberó" % tag)
+	# Canción ya oculta: 3 runas genéricas.
+	ui.hide_song()
+	ui._song.song = []
+	ui.spell_result(1, true)
+	_check(ui.spell_fx_active(), "fx: sin canción no se creó el efecto")
+	await _wait(0.8)
+	_check(not ui.spell_fx_active(), "fx: sin canción no se liberó")
 
 
 ## Atacar/Bloquear en el arco: 6 sectores + centro (Volver) + franja (Terminar).
@@ -236,7 +279,7 @@ func _check_grid_arc(ui: DuelUI, host: Control) -> void:
 		# Volver al menú restaura el arco normal y el HUD sin franja.
 		ui.show_menu("fácil")
 		await _wait(0.3)
-		_check(arc.entry_count() == 4 and not ui.player_hud().strip, "%s: show_menu no restauró el arco" % tag)
+		_check(arc.entry_count() == 5 and ui.player_hud().strip, "%s: show_menu no restauró el arco" % tag)
 		_events.clear()
 		await _tap(ui.point_for(&"menu", 1))
 		_check(_events == [[&"menu", 1]], "%s: point_for(menu) emitió %s" % [tag, _events])
@@ -273,7 +316,7 @@ func _check_hud(ui: DuelUI, host: Control) -> void:
 			var hp: Vector2 = hud.get_global_transform() * hud.pivot()
 			_check(arc.visible, "%s: el arco no se ve" % where)
 			_check(hp.is_equal_approx(arc_pivot), "%s: el pivote del HUD %s no coincide con el del arco %s" % [where, hp, arc_pivot])
-			var want_r: float = 506.0 if state == "grid_util" else 462.0
+			var want_r: float = 506.0 if state in ["grid_util", "menu"] else 462.0
 			_check(is_equal_approx(hud.dial_radius(), want_r), "%s: radio del HUD %s" % [where, hud.dial_radius()])
 	# 9 PA máximos con 3 llenos: 9 pips, 3 encendidos.
 	ui.left_handed = false
@@ -400,7 +443,7 @@ func _check_prompt(ui: DuelUI, host: Control) -> void:
 			_check(hand_side != left, "%s: el aviso no está del lado de la mano %s" % [where, pr])
 			var hud: PlayerHud = ui.player_hud()
 			var hp: Vector2 = hud.get_global_transform() * hud.pivot()
-			var reach: float = 506.0 if state == "grid_arc" else 462.0
+			var reach: float = 506.0 if state in ["grid_arc", "menu"] else 462.0
 			var top: float = hp.y - reach
 			_check(absf(pr.end.y - (top - 12.0)) < 1.0, "%s: el aviso debería terminar 12 px sobre la base (%s vs %s)" % [where, pr.end.y, top - 12.0])
 			# Su caja no toca el arco de la base en ningún punto.
