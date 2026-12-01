@@ -2,8 +2,10 @@ extends Control
 ## Viñeta roja en los bordes de la pantalla que late una vez cuando te pegan:
 ## alfa 0 → PEAK → 0 en TIME segundos. Degradado desde los bordes, dibujado por
 ## código (4 trapecios, de opaco en la orilla a transparente hacia adentro).
+## Es top_level y cubre el rect visible real, no el del SafeArea (screen_fit.gd).
 ## Sin class_name a propósito: DuelUI la carga con preload.
 
+const _FIT: GDScript = preload("res://ui/combat/screen_fit.gd")
 const TIME: float = 0.5
 const PEAK: float = 0.45
 const DEPTH: float = 150.0
@@ -15,7 +17,7 @@ var _tween: Tween
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_FIT.bind(self)
 	hide()
 
 

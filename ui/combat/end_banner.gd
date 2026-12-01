@@ -8,6 +8,7 @@ extends Control
 ## Sin _process: todo lo mueven tweens.
 ## Sin class_name a propósito: DuelUI la carga con preload.
 
+const _FIT: GDScript = preload("res://ui/combat/screen_fit.gd")
 const GOLD: Color = Color8(245, 205, 100)
 const PARCHMENT: Color = Color8(240, 232, 214)
 const RED: Color = Color8(200, 40, 44)
@@ -61,8 +62,7 @@ var _loot: Label
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_level = true
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_FIT.bind(self)
 	set_process(false)
 	_dim = ColorRect.new()
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -101,25 +101,11 @@ func _note_label(font_size: int, color: Color) -> Label:
 	return l
 
 
-func _enter_tree() -> void:
-	var vp: Viewport = get_viewport()
-	if vp != null and not vp.size_changed.is_connected(_fit):
-		vp.size_changed.connect(_fit)
-
-
-func _exit_tree() -> void:
-	var vp: Viewport = get_viewport()
-	if vp != null and vp.size_changed.is_connected(_fit):
-		vp.size_changed.disconnect(_fit)
-
-
 ## Se pega a todo el rect visible del viewport (en unidades del juego).
 func _fit() -> void:
 	if not is_inside_tree():
 		return
-	var r: Rect2 = get_viewport().get_visible_rect()
-	position = r.position
-	size = r.size
+	_FIT.fit(self)
 	_layout_notes()
 	_redraw()
 

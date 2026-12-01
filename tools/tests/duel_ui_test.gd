@@ -886,6 +886,17 @@ func _check_end_screen(host: Control) -> void:
 		ui.banner("")
 		_check(ui.hud_alpha() == 1.0 and ui.rival_dial().modulate.a == 1.0 and ui.prompt_label().modulate.a == 1.0, "fin %s: no se restauró el HUD" % text)
 		_check(not eb.call("notes_visible"), "fin %s: las notas siguen tras quitar el cartel" % text)
+	# Viñeta, destello y franja de turno: también de borde a borde.
+	ui.banner("")
+	ui.vignette().call("pulse")
+	ui.flash(Color.WHITE, 0.3)
+	ui.show_menu()
+	await _wait(0.05)
+	_check(ui.vignette().get_global_rect().encloses(vr), "fx: la viñeta %s no cubre la pantalla %s" % [ui.vignette().get_global_rect(), vr])
+	_check(ui.flash_rect().get_global_rect().encloses(vr), "fx: el destello %s no cubre la pantalla" % ui.flash_rect().get_global_rect())
+	_check(ui.turn_banner().get_global_rect().encloses(vr), "fx: la franja de turno %s no cubre la pantalla" % ui.turn_banner().get_global_rect())
+	for fx: Control in [ui.vignette(), ui.flash_rect(), ui.turn_banner()]:
+		_check(fx.mouse_filter == Control.MOUSE_FILTER_IGNORE, "fx: %s captura toques" % fx.name)
 	# Ocultar el DuelUI también restaura (el HUD se reutiliza en el siguiente duelo).
 	ui.banner("Huiste")
 	await _wait(0.5)

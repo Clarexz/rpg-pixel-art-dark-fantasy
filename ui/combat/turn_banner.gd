@@ -3,8 +3,10 @@ extends Control
 ## "TURNO DE LOBO"). Dibujada por código, sin _process: una sola tween avanza el
 ## tiempo `_t` y de ahí salen el desplazamiento y el desvanecido. Nunca captura
 ## toques (mouse_filter IGNORE). Si llega otra franja, reemplaza a la vieja.
+## Es top_level y cruza el rect visible real, no el del SafeArea (screen_fit.gd).
 ## Sin class_name a propósito: DuelUI la carga con preload.
 
+const _FIT: GDScript = preload("res://ui/combat/screen_fit.gd")
 const BAND_H: float = 150.0
 const EDGE: float = 6.0
 const INNER: float = 10.0
@@ -31,7 +33,7 @@ var _tween: Tween
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_FIT.bind(self)
 	set_process(false)
 	hide()
 

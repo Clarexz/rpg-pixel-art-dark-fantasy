@@ -69,6 +69,7 @@ const SHAKE_HURT: float = 9.0
 const CAM_UNITS_PER_PX: float = 0.004
 const _VIGNETTE: GDScript = preload("res://ui/combat/hit_vignette.gd")
 const _TURN_BANNER: GDScript = preload("res://ui/combat/turn_banner.gd")
+const _FLASH: GDScript = preload("res://ui/combat/screen_flash.gd")
 const _END_BANNER: GDScript = preload("res://ui/combat/end_banner.gd")
 ## Fundido del arco al salir un cartel final.
 const ARC_FADE: float = 0.15
@@ -101,7 +102,7 @@ var _song: SongDisplay
 var _spell_fx: SpellFx
 var _arc: ArcMenu
 var _telegraph: TelegraphView
-var _flash: ColorRect
+var _flash: ColorRect  # screen_flash.gd
 var _vignette: Control
 var _rival_hp: int = 0
 var _rival_seen: bool = false
@@ -870,9 +871,12 @@ func vignette() -> Control:
 
 
 func flash(color: Color, strength: float = 0.35) -> void:
-	_flash.color = color
-	_flash.modulate.a = strength
-	create_tween().tween_property(_flash, "modulate:a", 0.0, 0.3)
+	_flash.call("fire", color, strength)
+
+
+## Para las pruebas: el destello de pantalla completa.
+func flash_rect() -> ColorRect:
+	return _flash
 
 
 ## Cartel del final del duelo: "¡VICTORIA!", "Caíste..." o "Huiste". "" lo quita.
@@ -1067,10 +1071,7 @@ func _build() -> void:
 	_turn_banner = _TURN_BANNER.new()
 	add_child(_turn_banner)
 
-	_flash = ColorRect.new()
-	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_flash.modulate.a = 0.0
+	_flash = _FLASH.new()
 	add_child(_flash)
 	apply_hand()
 
