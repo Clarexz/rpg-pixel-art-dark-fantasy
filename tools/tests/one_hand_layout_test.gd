@@ -152,11 +152,11 @@ func _run() -> void:
 	await _frames(3)
 
 
-## Reposo: (borde del lado de la mano -/+ r + 204·s, borde inferior - r - 267·s).
+## Reposo: (borde del lado de la mano -/+ r + 204·s, borde inferior - r - 180·s).
 func _check_rest(rect: Rect2, r: float, left: bool, when: String) -> void:
 	var s: float = _one.settings.controls_scale
 	var x: float = rect.position.x + r + 204.0 * s if left else rect.end.x - r - 204.0 * s
-	var want: Vector2 = Vector2(x, rect.end.y - r - 267.0 * s)
+	var want: Vector2 = Vector2(x, rect.end.y - r - 180.0 * s)
 	_check(_one._anchor.distance_to(want) <= 1.0, "%s: reposo %s != %s" % [when, _one._anchor, want])
 	_check(_one._rest_center().distance_to(want) <= 1.0, "%s: _rest_center %s != %s" % [when, _one._rest_center(), want])
 

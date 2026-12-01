@@ -73,7 +73,7 @@ const STONE_GAP: float = 14.0
 ## Posición de reposo del stick (a escala 1): separación del centro del stick
 ## al borde del lado de la mano y al borde inferior, descontando el radio.
 const REST_SIDE_GAP: float = 204.0
-const REST_BOTTOM_GAP: float = 267.0
+const REST_BOTTOM_GAP: float = 180.0
 
 
 ## Radio del stick ya escalado (el modo una mano ignora joystick_radius).
