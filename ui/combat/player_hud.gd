@@ -70,6 +70,11 @@ var _trail_wait: float = 0.0
 var _trail_from: float = 1.0
 var _trail_t: float = 0.0
 var _num_shake: float = 0.0
+## Las barritas de PA/PM se dibujan en una capa aparte que DuelUI pone ENCIMA del
+## arco (ver overlay()): así se ven sobre los sectores altos del bloqueo.
+var _overlay: Control
+## Lienzo donde dibujan _outline y _segments: el propio HUD o la capa de encima.
+var _cv: CanvasItem = self
 
 
 func _init() -> void:
@@ -80,6 +85,29 @@ func _init() -> void:
 
 func _ready() -> void:
 	resized.connect(queue_redraw)
+
+
+## Capa de PA/PM, de pantalla completa. Quien la crea debe agregarla DESPUÉS del
+## arco y atenuarla junto con el HUD. Se vuelve a dibujar cada vez que el HUD se dibuja.
+func overlay() -> Control:
+	if _overlay == null:
+		_overlay = Control.new()
+		_overlay.name = "HudBars"
+		_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_overlay.draw.connect(_draw_overlay)
+		draw.connect(_overlay.queue_redraw)
+		resized.connect(_overlay.queue_redraw)
+	return _overlay
+
+
+func _draw_overlay() -> void:
+	_cv = _overlay
+	var g: Dictionary = _geo()
+	var k: float = _scale()
+	_segments(&"pa", COLOR_PA, g, k)
+	_segments(&"pm", COLOR_PM, g, k)
+	_cv = self
 
 
 # --- Geometría compartida ----------------------------------------------------
@@ -325,14 +353,15 @@ func _draw() -> void:
 		_outline(fill, CombatStyle.OUTLINE, 3.0)
 	_outline(back, CombatStyle.OUTLINE, 3.0)
 	_draw_number(g, k)
-	_segments(&"pa", COLOR_PA, g, k)
-	_segments(&"pm", COLOR_PM, g, k)
+	if _overlay == null:
+		_segments(&"pa", COLOR_PA, g, k)
+		_segments(&"pm", COLOR_PM, g, k)
 
 
 func _outline(pts: PackedVector2Array, color: Color, w: float) -> void:
 	var o: PackedVector2Array = pts.duplicate()
 	o.append(pts[0])
-	draw_polyline(o, color, w, true)
+	_cv.draw_polyline(o, color, w, true)
 
 
 ## Rectángulo (local) del número de PV, recto (sin girar): entre el botón
@@ -397,12 +426,12 @@ func _segments(kind: StringName, color: Color, g: Dictionary, k: float) -> void:
 		var r1: float = seg.y * k + grow
 		if halo > 0.0:
 			var gl: PackedVector2Array = _sector(r0 - 6.0 * halo, r1 + 6.0 * halo, a.x - 0.8 * halo, a.y + 0.8 * halo)
-			draw_colored_polygon(gl, Color(color.lightened(0.5), 0.45 * halo))
+			_cv.draw_colored_polygon(gl, Color(color.lightened(0.5), 0.45 * halo))
 		var pts: PackedVector2Array = _sector(r0, r1, a.x, a.y)
-		draw_colored_polygon(pts, fill)
+		_cv.draw_colored_polygon(pts, fill)
 		_outline(pts, CombatStyle.OUTLINE, 2.0)
 		if on and not (anim > 0.0 and d < 0.0):
 			var hl: PackedVector2Array = PackedVector2Array()
 			for s: int in 7:
 				hl.append(_pt(r1 - 3.0, lerpf(a.x + 0.4, a.y - 0.4, float(s) / 6.0)))
-			draw_polyline(hl, color.lightened(0.45), 3.0, true)
+			_cv.draw_polyline(hl, color.lightened(0.45), 3.0, true)

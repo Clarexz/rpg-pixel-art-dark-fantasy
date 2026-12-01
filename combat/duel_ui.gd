@@ -6,7 +6,7 @@ extends Control
 ##   │◜LOBO◝ ¡aviso!     │  arriba: dial del rival (esquina contraria a la mano)
 ##   │ Cargando…         │  y el aviso de turno a su lado
 ##   │  ( "La última…" ) │  globo con lo que dice el rival
-##   │   (!)   ◯→        │  centro: el rival y la flecha + aro de su ataque
+##   │      ↑            │  centro: el rival y la flecha del lado de su ataque
 ##   │                   │
 ##   │      ᚠ ᚢ ᚦ  (canción)│  fila de runas (solo al tocar una canción)
 ##   │              ◜◜◜◜ │  el arco de tu mano (menú, ataque, hechizos...)
@@ -68,6 +68,8 @@ const _TURN_BANNER: GDScript = preload("res://ui/combat/turn_banner.gd")
 const _END_BANNER: GDScript = preload("res://ui/combat/end_banner.gd")
 ## Fundido del arco al salir un cartel final.
 const ARC_FADE: float = 0.15
+## Fundido del HUD (dial, PV, PA/PM, dial del rival, globo, aviso) al salir el cartel.
+const HUD_FADE: float = 0.3
 ## QTE de bloqueo: tiempos de los efectos (s) y sacudida del arco (px).
 const BLOCK_RETRY_LOCK_DEFAULT: float = 0.3
 const PERFECT_TEXT_TIME: float = 0.6
@@ -111,6 +113,12 @@ var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _turn_banner: Control
 var _end_banner: Control
 var _arc_fade: Tween
+var _hud_fade: Tween
+var _end_narr: String = ""
+var _end_loot: String = ""
+var _hud_bars: Control
+## Hay un cartel final: la narración y el botín van dentro del cartel.
+var _ending: bool = false
 ## Carga del sector de bloqueo: lado, inicio (µs, reloj real), aviso (s) y
 ## ventana perfecta (s). -1 = sin carga.
 var _bc_side: int = -1
@@ -135,6 +143,8 @@ var _arc_map: Array[Array] = []
 var _g_rows: Rows = Rows.NONE
 var _g_back: bool = false
 var _g_end: bool = false
+## La cuadrícula viene de show_grid (no de una lista de hechizos/items).
+var _g_cells: bool = false
 
 
 func _ready() -> void:
@@ -199,6 +209,13 @@ func say(text: String) -> void:
 	var msg: String = "\n".join(other)
 	var spoken: String = ""
 	var narration: String = msg
+	if _ending:
+		_dial.reading_text = ""
+		_bubble.say("")
+		_bubble.narrate("")
+		_end_banner.call("set_notes", msg, _end_loot)
+		_end_narr = msg
+		return
 	var m: RegExMatch = _SPEECH.search(msg)
 	if m:
 		spoken = m.get_string(1).strip_edges()
@@ -211,6 +228,10 @@ func say(text: String) -> void:
 
 ## El aviso va como una línea discreta justo encima del arco del jugador.
 func prompt(text: String) -> void:
+	if _ending:
+		_end_loot = text
+		_end_banner.call("set_notes", _end_narr, text)
+		return
 	_prompt.text = text
 	_layout_prompt()
 
@@ -276,6 +297,7 @@ func show_grid(rows: Rows, back: bool, end: bool, neutral: bool = false) -> void
 	_reset_arc()
 	_grid_arc = true
 	_g_neutral = neutral
+	_g_cells = true
 	_g_rows = rows
 	_g_back = back
 	_g_end = end
@@ -288,13 +310,23 @@ func show_grid(rows: Rows, back: bool, end: bool, neutral: bool = false) -> void
 
 
 func set_rows(rows: Rows) -> void:
+	var was_block: bool = _block_layout()
 	_g_rows = rows
 	if not _grid_arc:
+		return
+	if _block_layout() != was_block:
+		_build_grid_arc(false)
 		return
 	for cell: int in 6:
 		var idx: int = _arc_map.find([&"cell", cell])
 		if idx >= 0:
 			_arc.set_entry_disabled(idx, not _row_on(rows, cell))
+
+
+## Turno del rival (solo la fila de bloqueo, no canción): los 3 sectores de
+## bloqueo ocupan los dos anillos y no hay celdas de ataque.
+func _block_layout() -> bool:
+	return _grid_arc and _g_cells and not _g_neutral and _g_rows == Rows.TOP
 
 
 func _row_on(rows: Rows, cell: int) -> bool:
@@ -306,6 +338,7 @@ func _row_on(rows: Rows, cell: int) -> bool:
 ## viejos (el mismo pulgar no "toca" el sector nuevo que aparece debajo).
 func _reset_arc() -> void:
 	_grid_arc = false
+	_g_cells = false
 	_g_neutral = false
 	_arc_map.clear()
 	_hud.strip = false
@@ -321,8 +354,15 @@ func _reset_arc() -> void:
 func _build_grid_arc(animate: bool) -> void:
 	var entries: Array[Dictionary] = []
 	_arc_map.clear()
+	if _block_layout():
+		# Un sector alto por lado (anillo 4 = anillos 0 y 1 juntos).
+		for d: int in 3:
+			var span: Vector2 = GRID_SPANS[2 - d if left_handed else d]
+			entries.append({"text": "", "ring": 4, "a0": span.x, "a1": span.y, "disabled": false,
+					"color": CombatStyle.BLOCK, "icon": &"shield", "arrow": GRID_DIRS[d]})
+			_arc_map.append([&"cell", d])
 	# En zurdo el arco se espeja: se invierte el orden para que "izq" siga a la izquierda.
-	for ring: int in 2:
+	for ring: int in (0 if _block_layout() else 2):
 		for d: int in 3:
 			var span: Vector2 = GRID_SPANS[2 - d if left_handed else d]
 			var cell: int = d + (3 if ring == 0 else 0)
@@ -457,6 +497,11 @@ func _spell_travel() -> float:
 	return SpellFx.SPELL_TRAVEL
 
 
+## Para las pruebas: la flecha del aviso del rival.
+func telegraph_view() -> TelegraphView:
+	return _telegraph
+
+
 ## Para las pruebas: hay un efecto de hechizo en marcha.
 func spell_fx_active() -> bool:
 	return is_instance_valid(_spell_fx) and not _spell_fx.is_queued_for_deletion()
@@ -475,12 +520,13 @@ func _update_pulse() -> void:
 	_arc.set_pulse(idx)
 
 
-## feint = aviso de finta (aro morado con "?"): va a cambiar de lado.
+## Flecha roja sobre el rival con el lado del golpe (no marca el tiempo: eso lo
+## hace la carga del sector). feint = flecha morada con "?": va a cambiar de lado.
 func telegraph(side: int, windup: float, perfect_window: float, feint: bool = false) -> void:
 	_telegraph.start(side, windup, perfect_window, feint)
 
 
-## La finta cambia de lado sin reiniciar el aro.
+## La finta cambia de lado.
 func retarget(side: int) -> void:
 	_telegraph.retarget(side)
 	if _bc_side >= 0:
@@ -809,15 +855,28 @@ func flash(color: Color, strength: float = 0.35) -> void:
 ## Cartel del final del duelo: "¡VICTORIA!", "Caíste..." o "Huiste". "" lo quita.
 func banner(text: String) -> void:
 	_end_banner.call("show_for", text, left_handed)
+	_end_narr = ""
+	_end_loot = ""
 	if text.is_empty():
+		_ending = false
 		_end_arc_fade()
+		_end_hud_fade()
 		return
+	_ending = true
 	_turn_banner.call("clear")
 	_end_arc_fade()
 	if _arc.visible:
 		_arc_fade = create_tween()
 		_arc_fade.tween_property(_arc, "modulate:a", 0.0, ARC_FADE)
 		_arc_fade.tween_callback(_arc.hide)
+	# El HUD (tuyo y del rival) se desvanece por completo; el cartel toma la pantalla.
+	_end_hud_fade()
+	_bubble.say("")
+	_bubble.narrate("")
+	_hud_fade = create_tween()
+	_hud_fade.set_parallel()
+	for n: CanvasItem in _fade_nodes():
+		_hud_fade.tween_property(n, "modulate:a", 0.0, HUD_FADE)
 
 
 ## Para las pruebas: el cartel de turno y el del final.
@@ -858,6 +917,24 @@ func _rival_turn_text() -> String:
 	return "TURNO DE " + n
 
 
+func _fade_nodes() -> Array[CanvasItem]:
+	return [_hud, _hud_bars, _dial, _bubble, _prompt, _song]
+
+
+## Cancela el fundido del HUD y lo deja visible (para el siguiente duelo).
+func _end_hud_fade() -> void:
+	if _hud_fade:
+		_hud_fade.kill()
+		_hud_fade = null
+	for n: CanvasItem in _fade_nodes():
+		n.modulate.a = 1.0
+
+
+## Para las pruebas: opacidad con la que se ve el HUD / el dial del rival.
+func hud_alpha() -> float:
+	return minf(_hud.modulate.a, _hud_bars.modulate.a)
+
+
 func _end_arc_fade() -> void:
 	if _arc_fade:
 		_arc_fade.kill()
@@ -871,7 +948,9 @@ func _on_visibility_changed() -> void:
 	if not visible:
 		_pending_turn = &""
 		_end_banner.call("clear")
+		_ending = false
 		_end_arc_fade()
+		_end_hud_fade()
 		return
 	if is_visible_in_tree() and _pending_turn != &"":
 		_announce_turn(_pending_turn)
@@ -926,10 +1005,6 @@ func _build() -> void:
 	bottom_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bottom_pad)
 
-	# Cartel del final: bajo el rival, el globo, el aviso y el arco.
-	_end_banner = _END_BANNER.new()
-	add_child(_end_banner)
-
 	# Rival: dial en la esquina de arriba contraria a la mano, globo y aviso.
 	_dial = RivalDial.new()
 	add_child(_dial)
@@ -953,8 +1028,16 @@ func _build() -> void:
 	_arc.pressed.connect(_on_arc_pressed)
 	add_child(_arc)
 
+	# Barritas de PA/PM: encima del arco (si no, los sectores altos las taparían).
+	_hud_bars = _hud.overlay()
+	add_child(_hud_bars)
+
 	_vignette = _VIGNETTE.new()
 	add_child(_vignette)
+
+	# Cartel del final: pantalla completa, encima del HUD que se desvanece.
+	_end_banner = _END_BANNER.new()
+	add_child(_end_banner)
 
 	_turn_banner = _TURN_BANNER.new()
 	add_child(_turn_banner)

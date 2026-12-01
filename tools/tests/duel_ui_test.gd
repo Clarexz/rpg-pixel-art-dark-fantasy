@@ -80,7 +80,10 @@ func _run() -> void:
 	await _check_rival(ui, host)
 	await _check_feedback(ui, host)
 	await _check_block_qte(ui, host)
+	await _check_block_layout(ui, host)
+	await _check_telegraph(ui)
 	await _check_banners(host)
+	await _check_end_screen(host)
 
 
 ## Hechizos e items en el arco: reparto por anillos, apagados, toque y Volver.
@@ -633,6 +636,129 @@ func _check_block_qte(ui: DuelUI, host: Control) -> void:
 		_check(not ui.block_fx_active(), "qte: %s no limpió su efecto" % kind)
 		_check(ui.arc_menu().position == Vector2.ZERO, "qte: %s dejó el arco movido" % kind)
 	ui.show_menu("difícil")
+
+
+## Turno del rival: los 3 sectores de bloqueo ocupan los dos anillos (r 220-450) y
+## no hay celdas de ataque; con las dos filas a la vez el arco queda normal.
+func _check_block_layout(ui: DuelUI, host: Control) -> void:
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		var tag: String = "zurdo" if left else "diestro"
+		var arc: ArcMenu = ui.arc_menu()
+		ui.show_grid(DuelUI.Rows.TOP, false, false)
+		await _wait(0.5)
+		var pivot: Vector2 = arc.get_global_transform() * arc.pivot()
+		_check(arc.entry_count() == 3, "%s: bloqueo: %d sectores (deberían ser 3)" % [tag, arc.entry_count()])
+		var xs: Array[float] = []
+		for side: int in 3:
+			var pt: Vector2 = ui.point_for(&"cell", side)
+			xs.append(pt.x)
+			var r: float = pt.distance_to(pivot)
+			_check(r > ArcMenu.RING_IN[4] and r < ArcMenu.RING_OUT[4], "%s: bloqueo: el lado %d cae en r=%f, fuera del sector alto" % [tag, side, r])
+			_events.clear()
+			await _tap(pt)
+			_check(_events == [[&"cell", side]], "%s: bloqueo: tocar el lado %d emitió %s" % [tag, side, _events])
+			# También se toca en el anillo interior y en el exterior (antes solo el exterior).
+			var dir: Vector2 = (pt - pivot).normalized()
+			for rr: float in [240.0, 430.0]:
+				_events.clear()
+				await _tap(pivot + dir * rr)
+				_check(_events == [[&"cell", side]], "%s: bloqueo: tocar el lado %d a r=%f emitió %s" % [tag, side, rr, _events])
+		_check(xs[0] < xs[1] and xs[1] < xs[2], "%s: bloqueo: orden izq/centro/der %s" % [tag, xs])
+		for cell: int in [3, 4, 5]:
+			_check(ui.point_for(&"cell", cell).x < -500.0, "%s: bloqueo: la celda de ataque %d existe" % [tag, cell])
+		# Sin celdas de ataque: tocar donde estaba el anillo interior de ataque no emite nada
+		# fuera de los sectores de bloqueo (aquí caería dentro del sector alto, es bloqueo).
+		# La carga y la ventana perfecta se dibujan sobre el sector alto.
+		ui.block_telegraph(1, 1.0, 0.25)
+		await _wait(0.2)
+		var idx: int = ui._block_index(1)
+		_check(idx >= 0 and int(ui._arc._entries[idx].ring) == 4, "%s: bloqueo: la carga no usa el sector alto" % tag)
+		ui.clear_telegraph()
+		# Las barritas de PA/PM están en una capa encima del arco.
+		var bars: Control = ui.player_hud().overlay()
+		_check(bars.get_parent() == ui and bars.get_index() > arc.get_index(), "%s: las barras de PA/PM no van encima del arco" % tag)
+		# Con las dos filas: el arco normal de 6 celdas.
+		ui.show_grid(DuelUI.Rows.BOTH, false, false)
+		_check(arc.entry_count() == 6, "%s: BOTH debería dejar 6 celdas, hay %d" % [tag, arc.entry_count()])
+		ui.show_grid(DuelUI.Rows.BOTTOM, false, false)
+		_check(arc.entry_count() == 6, "%s: BOTTOM debería dejar 6 celdas, hay %d" % [tag, arc.entry_count()])
+		# set_rows cambia de layout sin volver a mostrar la cuadrícula.
+		ui.show_grid(DuelUI.Rows.BOTH, false, false)
+		ui.set_rows(DuelUI.Rows.TOP)
+		_check(arc.entry_count() == 3, "%s: set_rows(TOP) no pasó al bloqueo" % tag)
+		ui.set_rows(DuelUI.Rows.BOTTOM)
+		_check(arc.entry_count() == 6, "%s: set_rows(BOTTOM) no volvió a 6 celdas" % tag)
+		# Las canciones (neutral) en TOP no son bloqueo.
+		ui.show_grid(DuelUI.Rows.TOP, false, false, true)
+		_check(arc.entry_count() == 6, "%s: la canción cambió de layout" % tag)
+	ui.show_menu("difícil")
+
+
+## La flecha del aviso: existe, cambia con retarget y no marca el tiempo.
+func _check_telegraph(ui: DuelUI) -> void:
+	var tv: TelegraphView = ui.telegraph_view()
+	_check(tv.arrow_side() == -1, "flecha: hay flecha antes del aviso")
+	ui.telegraph(2, 1.0, 0.25, false)
+	_check(tv.arrow_side() == 2 and not tv.is_feint(), "flecha: no marcó el lado 2")
+	await _wait(0.3)
+	_check(tv.arrow_side() == 2, "flecha: cambió sola")
+	for prop: Dictionary in tv.get_property_list():
+		_check(not String(prop.name) in ["_elapsed", "_windup", "_perfect"], "flecha: el telegrafiado todavía marca tiempo (%s)" % prop.name)
+	ui.telegraph(0, 1.0, 0.25, true)
+	_check(tv.arrow_side() == 0 and tv.is_feint(), "flecha: la finta no se marcó")
+	ui.retarget(1)
+	_check(tv.arrow_side() == 1 and not tv.is_feint(), "flecha: retarget no la cambió")
+	var sides: Array[int] = [0, 2, 1]
+	ui.preview(sides)
+	_check(tv.preview_sides() == sides, "flecha: la vista previa del combo")
+	ui.clear_telegraph()
+	_check(tv.arrow_side() == -1, "flecha: clear_telegraph no la quitó")
+	await _wait(1.0)
+	_check(tv.preview_sides().is_empty() and not tv.is_processing(), "flecha: la vista previa no se apagó")
+
+
+## Cartel final a pantalla completa: HUD fuera, velo de borde a borde y notas dentro.
+func _check_end_screen(host: Control) -> void:
+	# Dentro de un contenedor con márgenes (como SafeArea): el velo no debe heredarlos.
+	var margin: MarginContainer = MarginContainer.new()
+	margin.size = host.size
+	for side: String in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 60)
+	host.add_child(margin)
+	var ui: DuelUI = DuelUI.new()
+	margin.add_child(ui)
+	ui.show()
+	ui.set_stats(20, 30, 3, 4, 5, 8)
+	ui.set_rival("El carroñero", 0, 40)
+	ui.show_menu()
+	await _wait(0.3)
+	var eb: Control = ui.end_banner()
+	var vr: Rect2 = get_viewport().get_visible_rect()
+	_check(not ui.get_global_rect().encloses(vr), "fin: el padre ya cubre la pantalla (la prueba no sirve)")
+	for text: String in ["¡VICTORIA!", "Caíste...", "Huiste"]:
+		ui.banner(text)
+		ui.say("El carroñero se deshace en harapos.")
+		ui.prompt("Botín: Poción.")
+		await _wait(0.7)
+		_check(ui.hud_alpha() < 0.01, "fin %s: el HUD sigue visible (alfa %f)" % [text, ui.hud_alpha()])
+		_check(ui.rival_dial().modulate.a < 0.01, "fin %s: el dial del rival sigue visible" % text)
+		_check(ui.bubble().modulate.a < 0.01 and ui.prompt_label().modulate.a < 0.01, "fin %s: el globo o el aviso siguen visibles" % text)
+		_check(not ui.arc_menu().visible, "fin %s: el arco sigue visible" % text)
+		_check(eb.call("veil_rect").encloses(vr), "fin %s: el velo %s no cubre la pantalla %s" % [text, eb.call("veil_rect"), vr])
+		_check(eb.get_global_rect().encloses(vr), "fin %s: el cartel %s no cubre la pantalla" % [text, eb.get_global_rect()])
+		_check(eb.call("notes_visible") and eb.call("notes_text") == "El carroñero se deshace en harapos.\nBotín: Poción.", "fin %s: notas '%s'" % [text, eb.call("notes_text")])
+		_check(ui.speech_text().is_empty() and ui.narration_text().is_empty(), "fin %s: la narración sigue en su sitio normal" % text)
+		ui.banner("")
+		_check(ui.hud_alpha() == 1.0 and ui.rival_dial().modulate.a == 1.0 and ui.prompt_label().modulate.a == 1.0, "fin %s: no se restauró el HUD" % text)
+		_check(not eb.call("notes_visible"), "fin %s: las notas siguen tras quitar el cartel" % text)
+	# Ocultar el DuelUI también restaura (el HUD se reutiliza en el siguiente duelo).
+	ui.banner("Huiste")
+	await _wait(0.5)
+	ui.hide()
+	_check(ui.hud_alpha() == 1.0 and ui.rival_dial().modulate.a == 1.0, "fin: hide() no restauró el HUD")
+	margin.queue_free()
 
 
 func _check_banners(host: Control) -> void:

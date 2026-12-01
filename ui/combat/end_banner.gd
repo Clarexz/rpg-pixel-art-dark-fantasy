@@ -1,7 +1,11 @@
 extends Control
 ## Cartel del final del duelo: VICTORIA (rayos dorados + oscurecido), CAÍSTE
-## (pantalla gris con tinte rojo) y HUISTE (oscurecido y cartel sobrio). Va
-## debajo del globo, del aviso y del arco. Sin _process: todo lo mueven tweens.
+## (pantalla gris con tinte rojo) y HUISTE (oscurecido y cartel sobrio). Cubre
+## la pantalla REAL de borde a borde: es top_level, así que no hereda el rect de
+## su padre (DuelUI vive dentro de SafeArea, que le quita el margen del notch y
+## de la barra de gestos: por eso antes se veía como un recuadro) y toma su
+## tamaño del viewport. Lleva dentro la narración final y el botín.
+## Sin _process: todo lo mueven tweens.
 ## Sin class_name a propósito: DuelUI la carga con preload.
 
 const GOLD: Color = Color8(245, 205, 100)
@@ -50,10 +54,14 @@ var _rays: bool = false
 var _tween: Tween
 var _spin: Tween
 var _left: bool = false
+var _notes: VBoxContainer
+var _narr: Label
+var _loot: Label
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_level = true
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	set_process(false)
 	_dim = ColorRect.new()
@@ -65,11 +73,86 @@ func _init() -> void:
 	_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_art.draw.connect(_paint)
 	add_child(_art)
+	_notes = VBoxContainer.new()
+	_notes.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notes.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_notes.add_theme_constant_override("separation", 14)
+	_narr = _note_label(30, PARCHMENT)
+	_loot = _note_label(32, GOLD)
+	add_child(_notes)
 	var sh: Shader = Shader.new()
 	sh.code = DESAT_SHADER
 	_mat = ShaderMaterial.new()
 	_mat.shader = sh
 	hide()
+
+
+func _note_label(font_size: int, color: Color) -> Label:
+	var l: Label = Label.new()
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", CombatStyle.OUTLINE)
+	l.add_theme_constant_override("outline_size", 8)
+	l.hide()
+	_notes.add_child(l)
+	return l
+
+
+func _enter_tree() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_fit):
+		vp.size_changed.connect(_fit)
+
+
+func _exit_tree() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null and vp.size_changed.is_connected(_fit):
+		vp.size_changed.disconnect(_fit)
+
+
+## Se pega a todo el rect visible del viewport (en unidades del juego).
+func _fit() -> void:
+	if not is_inside_tree():
+		return
+	var r: Rect2 = get_viewport().get_visible_rect()
+	position = r.position
+	size = r.size
+	_layout_notes()
+	_redraw()
+
+
+## Rect (global) que cubre el velo oscuro.
+func veil_rect() -> Rect2:
+	return _dim.get_global_rect()
+
+
+## Narración y botín dentro del cartel, bajo el título y la línea dorada.
+func set_notes(narration: String, loot: String) -> void:
+	_narr.text = narration.strip_edges()
+	_narr.visible = not _narr.text.is_empty()
+	_loot.text = loot.strip_edges()
+	_loot.visible = not _loot.text.is_empty()
+	_layout_notes()
+
+
+func notes_text() -> String:
+	return "\n".join(PackedStringArray([_narr.text, _loot.text]))
+
+
+func notes_visible() -> bool:
+	return _notes.visible and (_narr.visible or _loot.visible)
+
+
+func _layout_notes() -> void:
+	var w: float = minf(560.0, size.x - 64.0)
+	_notes.size = Vector2(w, 0.0)
+	_narr.custom_minimum_size.x = w
+	_loot.custom_minimum_size.x = w
+	_notes.reset_size()
+	_notes.position = Vector2((size.x - w) * 0.5, size.y * CENTER_Y + 92.0)
 
 
 ## Muestra el cartel que toca según el texto; "" lo quita.
@@ -78,7 +161,9 @@ func show_for(text: String, left_handed: bool) -> void:
 		clear()
 		return
 	_stop()
+	_fit()
 	_left = left_handed
+	_notes.modulate.a = 0.0
 	_scale = 1.0
 	_off = Vector2.ZERO
 	_alpha = 1.0
@@ -128,12 +213,14 @@ func show_for(text: String, left_handed: bool) -> void:
 		_tween.tween_property(_dim, "modulate:a", 1.0, 0.25)
 		_tween.tween_property(self, "_off:x", 0.0, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		_tween.tween_property(self, "_alpha", 1.0, 0.15)
+	_tween.tween_property(_notes, "modulate:a", 1.0, 0.3).set_delay(0.3)
 	_art.queue_redraw()
 
 
 func clear() -> void:
 	_stop()
 	_kind = &""
+	set_notes("", "")
 	_dim.material = null
 	hide()
 

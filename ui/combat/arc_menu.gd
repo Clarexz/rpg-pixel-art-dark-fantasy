@@ -7,7 +7,7 @@ extends Control
 ## Cada entrada es un sector anular: {text, color, ring, a0, a1, disabled} y,
 ## opcionalmente, {icon: &"sword"/&"shield"/&"back", arrow: &"izq"/&"centro"/&"der",
 ## font_max, hint: línea chica bajo el texto, rune: 0-5 = runa de canción}. Anillos 0 y 1: los de siempre; 2 = botón central (disco r 0-118);
-## 3 = franja exterior (r 458-500).
+## 3 = franja exterior (r 458-500); 4 = sector alto del bloqueo (r 220-450).
 ## Ángulos en grados medidos desde el pivote P, para mano derecha: 180 apunta a
 ## la izquierda y 270 hacia arriba. En zurdo todo se espeja en horizontal.
 ## Reacciona al TOCAR (no al soltar), igual que los botones de DuelUI.
@@ -15,12 +15,13 @@ extends Control
 signal pressed(index: int)
 
 ## Radios de cada anillo (0 = interior, el más usado; 1 = exterior).
-const RING_IN: Array[float] = [220.0, 370.0, 0.0, 458.0]
-const RING_OUT: Array[float] = [340.0, 450.0, 118.0, 500.0]
+## El anillo 4 es el sector alto del bloqueo: ocupa los anillos 0 y 1 juntos.
+const RING_IN: Array[float] = [220.0, 370.0, 0.0, 458.0, 220.0]
+const RING_OUT: Array[float] = [340.0, 450.0, 118.0, 500.0, 450.0]
 ## Radio (sin escalar) del ícono y de la flecha en cada anillo.
-const ICON_R: Array[float] = [262.0, 395.0, 70.0, 479.0]
-const ARROW_R: Array[float] = [305.0, 428.0, 70.0, 479.0]
-const RING_COUNT: int = 4
+const ICON_R: Array[float] = [262.0, 395.0, 70.0, 479.0, 290.0]
+const ARROW_R: Array[float] = [305.0, 428.0, 70.0, 479.0, 390.0]
+const RING_COUNT: int = 5
 ## Cuánto aguantan los toques fuera del sector (px): los huecos van al vecino.
 const HIT_TOLERANCE: float = 16.0
 const OUTLINE_W: float = 4.0
@@ -54,7 +55,7 @@ var bottom_margin: float = 24.0:
 var _entries: Array[Dictionary] = []
 var _pressed: int = -1
 var _down_ms: int = -1000
-var _show_t: Array[float] = [1.0, 1.0, 1.0, 1.0]
+var _show_t: Array[float] = [1.0, 1.0, 1.0, 1.0, 1.0]
 var _tween: Tween
 var _marked: int = -1
 ## Sector que late en dorado (siguiente nota de la canción), o -1.
@@ -104,13 +105,13 @@ func set_entries(entries: Array[Dictionary], animate: bool = true) -> void:
 	if _tween:
 		_tween.kill()
 	if animate:
-		_show_t = [0.0, 0.0, 0.0, 0.0]
+		_show_t = [0.0, 0.0, 0.0, 0.0, 0.0]
 		_tween = create_tween().set_parallel()
 		for ring: int in RING_COUNT:
 			_tween.tween_method(_set_show.bind(ring), 0.0, 1.0, SHOW_TIME) \
 					.set_delay(RING_DELAY * (ring % 2)).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	else:
-		_show_t = [1.0, 1.0, 1.0, 1.0]
+		_show_t = [1.0, 1.0, 1.0, 1.0, 1.0]
 	queue_redraw()
 
 
