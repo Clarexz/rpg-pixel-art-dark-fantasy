@@ -181,7 +181,7 @@ func test_golem_charge() -> void:
 	await _end_turn_with_one_hit()
 	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
 	_check(_duel.charging, "el gólem no empezó a cargar")
-	_check(_duel.round_kinds.count(&"opening") == GOLEM.round_beats, "tras cargar, todos los beats de la ronda deberían ser aperturas (%s)" % str(_duel.round_kinds))
+	_check(_duel.round_kinds.count(&"opening") == GOLEM.round_beats and _duel.round_kinds.count(&"charge") == 1, "tras cargar, la ronda debería tener el marcador de carga y solo aperturas (%s)" % str(_duel.round_kinds))
 	_check(golem._sprite.frame == Enemy.F_WINDUP, "el sprite no está en la pose de preparar")
 	# Trueno corta la carga.
 	_duel.pm = Duel.PM_MAX
@@ -200,7 +200,7 @@ func test_golem_charge() -> void:
 	golem.hp = golem.max_hp
 	await _end_turn_with_one_hit()
 	await _until(func() -> bool: return _duel.phase == &"menu", 15.0)
-	_check(_duel.round_kinds[0] == &"strike", "el golpe cargado debería ser el primer beat de la ronda")
+	_check(_duel.round_kinds[0] == &"charged", "el golpe cargado debería ser el primer beat de la ronda (%s)" % str(_duel.round_kinds))
 	_check(hp_before - _duel.hp >= charged, "el golpe cargado debería hacer al menos %d (hizo %d)" % [charged, hp_before - _duel.hp])
 	await _finish_win(golem)
 
@@ -213,7 +213,7 @@ func test_wolf_feint() -> void:
 	await _until(func() -> bool: return _duel.phase == &"menu", 5.0)
 	_duel._step = 1  # Amago (finta)
 	await _end_turn_with_one_hit()
-	await _until(func() -> bool: return _duel.phase == &"block", 5.0)
+	await _until(func() -> bool: return _duel.phase == &"block", 8.0)
 	_check(_duel.telegraph_is_feint, "el aviso no se marcó como finta")
 	var shown: int = _duel.telegraph_side
 	await _until(func() -> bool: return not _duel.telegraph_is_feint, 3.0)

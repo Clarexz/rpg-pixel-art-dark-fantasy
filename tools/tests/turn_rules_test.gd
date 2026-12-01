@@ -58,8 +58,8 @@ func _run() -> void:
 	var pa0: int = _duel.pa
 	var pm0: int = _duel.pm
 	_send(&"end", 0)
-	await _until(func() -> bool: return _duel.phase in [&"rival", &"block"], 3.0)
-	_check(_duel.phase in [&"rival", &"block"], "terminar el turno no pasó al rival (fase %s)" % _duel.phase)
+	await _until(func() -> bool: return _duel.phase in [&"rival", &"round_show", &"block"], 3.0)
+	_check(_duel.phase in [&"rival", &"round_show", &"block"], "terminar el turno no pasó al rival (fase %s)" % _duel.phase)
 	_check(_duel.pa == pa0 and _duel.pm == pm0, "terminar el turno gastó PA/PM (%d/%d -> %d/%d)" % [pa0, pm0, _duel.pa, _duel.pm])
 	await _until(func() -> bool: return _duel.phase == &"menu", 10.0)
 	_check(_duel.pa == mini(pa0 + Duel.PA_PER_TURN, Duel.PA_MAX), "los PA del siguiente turno no son los esperados (%d)" % _duel.pa)
@@ -73,8 +73,8 @@ func _run() -> void:
 	await _until(func() -> bool: return _duel.phase == &"melee", 2.0)
 	_check(_duel.phase == &"melee", "no se entró a Cuerpo a cuerpo (fase %s)" % _duel.phase)
 	_send(&"end", 0)
-	await _until(func() -> bool: return _duel.phase in [&"rival", &"block"], 3.0)
-	_check(_duel.phase in [&"rival", &"block"], "terminar sin atacar no pasó el turno (fase %s)" % _duel.phase)
+	await _until(func() -> bool: return _duel.phase in [&"rival", &"round_show", &"block"], 3.0)
+	_check(_duel.phase in [&"rival", &"round_show", &"block"], "terminar sin atacar no pasó el turno (fase %s)" % _duel.phase)
 	_check(_duel.stats.attacks == attacks0, "terminar sin atacar contó un ataque")
 	await _block_none()
 
@@ -82,7 +82,7 @@ func _run() -> void:
 	print("Paso 3: toque equivocado temprano y luego el correcto = bloqueo normal.")
 	_duel._step = 0
 	await _to_enemy_turn()
-	await _until(func() -> bool: return _duel.phase == &"block", 5.0)
+	await _until(func() -> bool: return _duel.phase == &"block", 8.0)
 	var blocked0: int = _duel.stats.blocked
 	var perfect0: int = _duel.stats.perfect
 	var side: int = _duel.telegraph_side
@@ -99,7 +99,7 @@ func _run() -> void:
 	print("Paso 4: dos toques seguidos, el segundo se rechaza.")
 	_duel._step = 0
 	await _to_enemy_turn()
-	await _until(func() -> bool: return _duel.phase == &"block", 5.0)
+	await _until(func() -> bool: return _duel.phase == &"block", 8.0)
 	blocked0 = _duel.stats.blocked
 	perfect0 = _duel.stats.perfect
 	side = _duel.telegraph_side
@@ -127,11 +127,11 @@ func _run() -> void:
 	blocked0 = _duel.stats.blocked
 	perfect0 = _duel.stats.perfect
 	await _to_enemy_turn()
-	await _until(func() -> bool: return _duel.phase == &"block", 5.0)
+	await _until(func() -> bool: return _duel.phase == &"block", 8.0)
 	var first_impact: float = _duel.impact_at
 	await _until(func() -> bool: return _duel.stats.hit == hit0 + 1, 4.0)
 	_check(_duel.stats.hit == hit0 + 1, "el primer golpe del combo no contó como recibido")
-	await _until(func() -> bool: return _duel.phase == &"block" and _duel.impact_at > first_impact, 4.0)
+	await _until(func() -> bool: return _duel.phase == &"block" and _duel.impact_at > first_impact, 6.0)
 	_check(_duel.block_presses == 0, "los toques de un golpe pasaron al siguiente (%d)" % _duel.block_presses)
 	await _block_perfect_now()
 	await _until(func() -> bool: return _duel.phase == &"menu", 10.0)
@@ -166,7 +166,7 @@ func _send(kind: StringName, value: int) -> void:
 ## Termina el turno sin actuar (para llegar al turno del enemigo).
 func _to_enemy_turn() -> void:
 	_send(&"end", 0)
-	await _until(func() -> bool: return _duel.phase in [&"rival", &"block"], 3.0)
+	await _until(func() -> bool: return _duel.phase in [&"rival", &"round_show", &"block"], 3.0)
 
 
 ## Deja pasar el turno del enemigo sin bloquear hasta volver al menú.
@@ -176,7 +176,7 @@ func _block_none() -> void:
 
 ## En la fase de bloqueo: tocar el lado correcto justo antes del impacto.
 func _block_perfect_now() -> void:
-	await _until(func() -> bool: return _duel.phase == &"block", 5.0)
+	await _until(func() -> bool: return _duel.phase == &"block", 8.0)
 	var side: int = _duel.telegraph_side
 	var wait: float = _duel.impact_at - 0.1 - _now()
 	if wait > 0.0:

@@ -152,8 +152,8 @@ func _run() -> void:
 		if not _duel.is_active() or _duel.result == &"fled":
 			break
 		await _tap(_ui.menu_point(3))
-		await _until(func() -> bool: return _duel.phase in [&"rival", &"block", &"outro", &"idle"], 3.0)
-		if _duel.phase in [&"rival", &"block"]:
+		await _until(func() -> bool: return _duel.phase in [&"rival", &"round_show", &"block", &"outro", &"idle"], 3.0)
+		if _duel.phase in [&"rival", &"round_show", &"block"]:
 			await _block_rival_turn(true)
 	await _until(func() -> bool: return not _duel.is_active(), 6.0)
 	_check(_duel.result == &"fled", "no se pudo huir (%s)" % _duel.result)
@@ -189,8 +189,9 @@ func _run() -> void:
 ## Durante la ronda del rival: bloquear cada golpe en el momento perfecto y
 ## golpear cada apertura a tiempo (perfect = true) o no tocar nada.
 func _block_rival_turn(perfect: bool) -> void:
-	await _until(func() -> bool: return _duel.phase == &"block", 5.0)
-	while _duel.phase in [&"rival", &"block", &"opening", &"busy"]:
+	# La fase de muestra (round_show) no se toca: solo se espera.
+	await _until(func() -> bool: return _duel.phase == &"block", 8.0)
+	while _duel.phase in [&"rival", &"round_show", &"block", &"opening", &"busy"]:
 		if perfect and _duel.phase in [&"block", &"opening"]:
 			var in_block: bool = _duel.phase == &"block"
 			var side: int = _duel.telegraph_side
