@@ -41,6 +41,13 @@ const EXTRA_STRIKE_DAMAGE: int = 10
 const BLOCK_DAMAGE_MULT: float = 0.35
 ## Segundos antes del impacto en los que bloquear cuenta como perfecto.
 const PERFECT_WINDOW: float = 0.25
+## Segundos que la fila de bloqueo no responde después de cada toque aceptado
+## (para que machacar el botón no sirva).
+const BLOCK_RETRY_LOCK: float = 0.3
+## Duración del hitstop de un bloqueo perfecto.
+const PERFECT_HITSTOP: float = 0.12
+## Segundos que tardan las runas del hechizo en llegar al enemigo antes del daño.
+const SPELL_TRAVEL: float = 0.45
 ## Probabilidad de huir según lo que lee tu piedra del enemigo.
 const FLEE_CHANCE: Dictionary = {&"weaker": 0.85, &"similar": 0.65, &"stronger": 0.4, &"broken": 0.25}
 const FLEE_WORD: Dictionary = {&"weaker": "fácil", &"similar": "parejo", &"stronger": "difícil", &"broken": "muy difícil"}
@@ -73,6 +80,10 @@ var telegraph_side: int = -1
 var telegraph_is_feint: bool = false
 ## Momento del impacto del ataque actual del enemigo (segundos, ver _now()).
 var impact_at: float = 0.0
+## Hasta cuándo (misma escala que impact_at) la fila de bloqueo rechaza toques.
+var block_locked_until: float = 0.0
+## Toques aceptados en el golpe actual.
+var block_presses: int = 0
 var result: StringName = &""
 var stats: Dictionary = {}
 ## Movimiento que el enemigo usó (o está cargando) en su último turno.
@@ -112,6 +123,12 @@ func _ready() -> void:
 
 func is_active() -> bool:
 	return phase != &"idle"
+
+
+## Llama a la UI solo si tiene ese método (la UI nueva del combate los agrega).
+func _ui_call(method: StringName, args: Array = []) -> void:
+	if _ui.has_method(method):
+		_ui.callv(method, args)
 
 
 ## memory = la memoria de ESE rival, o null si es un enemigo común.
@@ -299,6 +316,10 @@ func _player_turn() -> void:
 		_ui.prompt("Tu turno. Elige qué hacer." if not charging
 				else "¡Está cargando un golpe fuerte! Córtalo con Trueno o prepárate con Égida.")
 		var ev: Array = await _next_event()
+		if ev[0] == &"end":
+			# Terminar el turno sin actuar: los PA y PM no gastados se conservan.
+			Sfx.play(&"tick")
+			return
 		if ev[0] != &"menu":
 			continue
 		Sfx.play(&"tick")
@@ -340,7 +361,7 @@ func _melee() -> bool:
 				if attacks == 0:
 					return false
 			&"end":
-				return attacks > 0
+				return true
 			&"cell":
 				if ev[1] >= 3 and can:
 					attacks += 1
@@ -412,7 +433,7 @@ func _cast(index: int) -> bool:
 	while i < song.size():
 		var ev: Array = await _next_event(NOTE_TIMEOUT if i > 0 else NOTE_TIMEOUT * 2.0)
 		if ev[0] == &"timeout":
-			return await _fizzle(spell, "Se te fue el ritmo...")
+			return await _fizzle(index, spell, "Se te fue el ritmo...")
 		if ev[0] != &"cell":
 			continue
 		var cell: int = ev[1]
@@ -420,7 +441,7 @@ func _cast(index: int) -> bool:
 		_settings.pulse(0.6)
 		_ui.mark(&"cell", cell)
 		if cell != int(song[i]):
-			return await _fizzle(spell, "Nota equivocada...")
+			return await _fizzle(index, spell, "Nota equivocada...")
 		times.append(_now())
 		i += 1
 		_ui.show_song(song, i, _settings.show_song_hints)
@@ -429,9 +450,11 @@ func _cast(index: int) -> bool:
 	var in_rhythm: bool = _rhythm_ok(times)
 	var mult: float = 1.5 if in_rhythm else 1.0
 	phase = &"busy"
+	# Las runas viajan hacia el enemigo; el efecto llega después.
+	_ui_call(&"spell_result", [index, true])
 	Sfx.play(&"spell")
 	_settings.pulse(2.5)
-	await _wait(0.25)
+	await _wait(SPELL_TRAVEL)
 	_ui.hide_song()
 	if in_rhythm:
 		_ui.float_text("¡En ritmo! x1.5", Color(1, 0.85, 0.3), 1)
@@ -475,8 +498,9 @@ func _cast(index: int) -> bool:
 	return true
 
 
-func _fizzle(spell: Dictionary, why: String) -> bool:
+func _fizzle(index: int, spell: Dictionary, why: String) -> bool:
 	phase = &"busy"
+	_ui_call(&"spell_result", [index, false])
 	pm -= int(spell.cost) / 2
 	Sfx.play(&"fizzle")
 	_settings.pulse(0.8)
@@ -649,10 +673,14 @@ func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int) -> void:
 	_enemy.telegraph(shown, windup)
 	Sfx.play(&"windup")
 	var switch_at: float = impact_at - windup * (1.0 - FEINT_SWITCH_AT) if feint else INF
-	var pressed_side: int = -1
-	var pressed_at: float = 0.0
-	# Esperar toques hasta el impacto. Solo cuenta el PRIMER toque
-	# (si no, bastaría con machacar el botón).
+	block_presses = 0
+	block_locked_until = 0.0
+	_ui_call(&"block_telegraph", [shown, windup, PERFECT_WINDOW])
+	var first_side: int = -1
+	var first_at: float = 0.0
+	var last_side: int = -1
+	# Esperar toques hasta el impacto. Cada toque aceptado bloquea la fila un
+	# momento (BLOCK_RETRY_LOCK): puedes corregir, pero machacar no sirve.
 	while true:
 		var now: float = _now()
 		if telegraph_is_feint and now >= switch_at:
@@ -668,11 +696,19 @@ func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int) -> void:
 		if telegraph_is_feint:
 			wait_for = minf(remaining, maxf(switch_at - _now(), 0.01))
 		var ev: Array = await _next_event(wait_for)
-		if ev[0] == &"cell" and ev[1] < 3 and pressed_side == -1:
-			pressed_side = ev[1]
-			pressed_at = _now()
-			_ui.mark(&"cell", pressed_side)
+		if ev[0] == &"cell" and ev[1] < 3:
+			if _now() < block_locked_until:
+				_ui_call(&"block_press", [ev[1], false])
+				continue
+			block_presses += 1
+			last_side = ev[1]
+			if block_presses == 1:
+				first_side = ev[1]
+				first_at = _now()
+			block_locked_until = _now() + BLOCK_RETRY_LOCK
+			_ui.mark(&"cell", last_side)
 			Sfx.play(&"tick")
+			_ui_call(&"block_press", [ev[1], true])
 	phase = &"busy"
 	telegraph_is_feint = false
 	_ui.clear_telegraph()
@@ -680,35 +716,39 @@ func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int) -> void:
 	var damage: int = base_damage
 	if _aegis:
 		damage = damage / 2
-	if pressed_side == side and impact_at - pressed_at <= PERFECT_WINDOW:
+	if block_presses == 1 and first_side == side and impact_at - first_at <= PERFECT_WINDOW:
 		stats.perfect += 1
 		pa = mini(pa + PERFECT_REFUND, PA_MAX)
+		_ui_call(&"block_feedback", [side, &"perfect"])
 		Sfx.play(&"perfect")
 		_settings.pulse(3.5)
 		_ui.flash(Color(1, 0.85, 0.3), 0.3)
 		_ui.float_text("¡PERFECTO! +%d PA" % PERFECT_REFUND, Color(1, 0.85, 0.3), side)
 		_refresh()
-		await _hitstop(0.12)
+		await _hitstop(PERFECT_HITSTOP)
 		return
-	if pressed_side == side:
+	if last_side == side:
 		stats.blocked += 1
 		damage = ceili(damage * BLOCK_DAMAGE_MULT)
+		_ui_call(&"block_feedback", [side, &"normal"])
 		Sfx.play(&"block")
 		_settings.pulse(1.5)
 		_ui.float_text("Bloqueo -%d" % damage, Color(0.6, 0.8, 1.0), side)
 		await _hitstop(0.05)
 	else:
 		stats.hit += 1
-		if feint and pressed_side != -1 and pressed_at < switch_at:
+		var bitten: bool = feint and block_presses > 0 and first_at < switch_at
+		if bitten:
 			stats.feints_bitten += 1
+		_ui_call(&"block_feedback", [side, &"fail"])
 		Sfx.play(&"hurt")
 		_settings.pulse(3.0)
 		_player.shake(0.08 if damage < 20 else 0.14, 0.22)
 		_ui.flash(Color(0.9, 0.1, 0.1), 0.45)
 		var why: String = ""
-		if feint and pressed_side != -1 and pressed_at < switch_at:
+		if bitten:
 			why = " ¡Era una finta!"
-		elif pressed_side != -1:
+		elif last_side != -1:
 			why = " (era %s)" % SIDE_WORD[side]
 		_ui.float_text("-%d%s" % [damage, why], Color(1, 0.4, 0.4), side)
 		await _hitstop(0.08)
