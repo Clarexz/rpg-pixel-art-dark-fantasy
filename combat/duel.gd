@@ -74,9 +74,9 @@ const OPENING_WINDOW: float = 0.35
 ## Duración del hitstop de una apertura acertada.
 const OPENING_HITSTOP: float = 0.05
 ## Segundos máximos que se muestra cada beat en la fase de muestra.
-const SHOW_BEAT_MAX: float = 0.45
+const SHOW_BEAT_MAX: float = 0.75
 ## Segundos máximos que dura toda la muestra (repartidos entre los beats).
-const SHOW_MAX: float = 2.4
+const SHOW_MAX: float = 5.25
 ## Pausa entre el final de la muestra y el primer beat real.
 const SHOW_PAUSE: float = 0.6
 ## Espera tras round_start para que pase la franja "TURNO DEL RIVAL" antes
