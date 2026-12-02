@@ -18,6 +18,12 @@ const SUB_SIZE: int = 24
 const PLAYER_TIMES: Array[float] = [0.15, 0.4, 0.2]
 const RIVAL_TIMES: Array[float] = [0.12, 0.25, 0.23]
 
+## Duración total de la franja (entra + se queda + sale) según `kind`.
+static func total_time(kind: StringName) -> float:
+	var t: Array[float] = PLAYER_TIMES if kind == &"player" else RIVAL_TIMES
+	return t[0] + t[1] + t[2]
+
+
 var _kind: StringName = &""
 var _text: String = ""
 var _sub: String = ""
@@ -74,6 +80,13 @@ func clear() -> void:
 
 func running() -> bool:
 	return _tween != null and _tween.is_valid() and _tween.is_running()
+
+
+## Segundos que le faltan a la franja en pantalla (0 si no hay).
+func remaining() -> float:
+	if not running():
+		return 0.0
+	return maxf(_times[0] + _times[1] + _times[2] - _t, 0.0)
 
 
 func kind() -> StringName:

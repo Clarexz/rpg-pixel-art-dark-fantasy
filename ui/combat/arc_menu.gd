@@ -76,6 +76,8 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _charge_idx: int = -1
 var _charge: float = 0.0
 var _charge_win: float = 0.0
+## Color de la carga: azul (bloqueo) o el naranja de CombatStyle.MELEE (apertura).
+var _charge_color: Color = CombatStyle.BLOCK
 var _lock_idx: int = -1
 var _sel_idx: int = -1
 var _flash_idx: int = -1
@@ -133,12 +135,41 @@ func set_pulse(index: int) -> void:
 
 
 ## Carga del sector: `frac` (0..1) de lleno desde el borde interior; `win_frac`
-## = parte final (ventana perfecta) que se marca en dorado.
-func set_charge(index: int, frac: float, win_frac: float) -> void:
+## = parte final (ventana perfecta) que se marca en dorado. `color` = el del
+## relleno (azul de bloqueo por defecto; naranja para las aperturas).
+func set_charge(index: int, frac: float, win_frac: float, color: Color = CombatStyle.BLOCK) -> void:
 	_charge_idx = index if index < _entries.size() else -1
 	_charge = clampf(frac, 0.0, 1.0)
 	_charge_win = clampf(win_frac, 0.0, 1.0)
+	_charge_color = color
 	queue_redraw()
+
+
+## Para las pruebas: sector que se está cargando (-1 = ninguno) y su color.
+func charge_index() -> int:
+	return _charge_idx
+
+
+func charge_color() -> Color:
+	return _charge_color
+
+
+## Color del relleno de la carga (lo comparte la casilla de la fila del aviso).
+## Azul de bloqueo: se aclara con el progreso. Naranja: se aviva en vez de
+## lavarse a pálido.
+static func charge_fill_color(base: Color, frac: float) -> Color:
+	if base != CombatStyle.BLOCK:
+		return base.darkened(0.15).lerp(Color(1.0, 0.62, 0.18), frac).lightened(0.12 * frac)
+	return base.lightened(0.1 + 0.5 * frac)
+
+
+## Chispas cortas en el centro de un sector (acierto de una apertura).
+func burst_entry(index: int, color: Color) -> void:
+	if index < 0 or index >= _entries.size():
+		return
+	var e: Dictionary = _entries[index]
+	_spawn_sparks(_polar(pivot(), _mid_radius(e), (float(e.a0) + float(e.a1)) * 0.5), color)
+	set_process(true)
 
 
 func clear_charge() -> void:
@@ -486,15 +517,17 @@ func _draw_block_fx(i: int, e: Dictionary, t: float) -> void:
 	var r1: float = RING_OUT[ring] * k
 	var ins: float = OUTLINE_W * 0.5
 	if i == _charge_idx:
-		var dark: Color = CombatStyle.BLOCK.darkened(0.6)
+		var dark: Color = _charge_color.darkened(0.6)
 		dark.a = 0.85 * t
 		draw_colored_polygon(_sector_points(e, ins), dark)
 		var rf: float = lerpf(r0, r1, _charge)
 		if rf - r0 > 3.0:
-			var fill: Color = CombatStyle.BLOCK.lightened(0.1 + 0.5 * _charge)
+			var fill: Color = charge_fill_color(_charge_color, _charge)
 			fill.a = t
 			draw_colored_polygon(_band_points(e, r0 + ins, rf - ins * (1.0 if _charge < 1.0 else 0.0), ins), fill)
 			var edge: Color = Color(0.85, 0.93, 1.0, 0.8 * t)
+			if _charge_color != CombatStyle.BLOCK:
+				edge = Color(1.0, 0.9, 0.7, 0.85 * t)
 			draw_polyline(_arc_line(e, rf, ins + 2.0), edge, 3.0, true)
 		if _charge_win > 0.0:
 			var rw: float = lerpf(r0, r1, 1.0 - _charge_win)

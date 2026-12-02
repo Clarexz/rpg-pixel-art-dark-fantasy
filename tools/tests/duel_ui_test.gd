@@ -82,7 +82,13 @@ func _run() -> void:
 	await _check_block_qte(ui, host)
 	await _check_block_layout(ui, host)
 	await _check_telegraph(ui)
+	await _check_round(ui, host)
+	await _check_round_show(ui, host)
+	var tb: GDScript = load("res://ui/combat/turn_banner.gd")
+	_check(absf(tb.total_time(&"rival") - 0.6) < 0.001 and absf(tb.total_time(&"player") - 0.75) < 0.001, "TurnBanner.total_time")
+	await _check_multiplier(ui, host)
 	await _check_banners(host)
+	await _check_posture(host)
 	await _check_end_screen(host)
 
 
@@ -985,6 +991,407 @@ func _check_banners(host: Control) -> void:
 
 
 ## Toca un punto global (como el pulgar): ScreenTouch abajo y arriba.
+## La ronda del rival: layout BOTH (escudos afuera, espadas activas adentro), fila
+## de casillas por beat_index, carga naranja de las aperturas, tachas de colores,
+## cartel del resultado y qué pasa si el jugador muere (no llega round_result).
+func _check_round(ui: DuelUI, host: Control) -> void:
+	var arc: ArcMenu = ui.arc_menu()
+	var tv: TelegraphView = ui.telegraph_view()
+	var kinds: Array[StringName] = [&"strike", &"opening", &"strike", &"opening", &"strike"]
+	ui.set_rival("Carroñero", 30, 40)
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		var tag: String = "ronda %s" % ("zurdo" if left else "diestro")
+		ui.show_menu("fácil")
+		await _wait(0.2)
+		ui.show_grid(DuelUI.Rows.BOTH, false, false)
+		_check(int(arc._entries[ui._arc_map.find([&"cell", 0])].ring) == 1, "%s: sin round_start BOTH no es de ronda" % tag)
+		ui.round_start(kinds)
+		await _wait(0.4)
+		_check(ui.turn_owner() == &"rival" and ui.turn_banner().visible, "%s: round_start no lanzó la franja del rival" % tag)
+		_check(tv.cell_count() == 5 and tv.current_index() == -1, "%s: la fila debería tener 5 casillas sin actual (%d)" % [tag, tv.cell_count()])
+		for i: int in 5:
+			_check(tv.cell_kind(i) == kinds[i], "%s: casilla %d es %s" % [tag, i, tv.cell_kind(i)])
+		_check(tv.label_text().is_empty() and tv.combo_text().is_empty(), "%s: texto de la ronda %s" % [tag, tv.label_text()])
+		_check_round_layout(ui, arc, tag)
+		# El orden inverso (round_start antes de show_grid) da el mismo layout.
+		ui.show_grid(DuelUI.Rows.BOTH, false, false)
+		_check_round_layout(ui, arc, tag + " (show_grid después)")
+		_check(tv.cell_count() == 5, "%s: show_grid(BOTH) borró la fila de la ronda" % tag)
+		# Beat 0: golpe (escudo). El aviso llega antes que block_telegraph.
+		ui.telegraph(2, 0.7, 0.2, false)
+		ui.block_telegraph(2, 0.7, 0.2, 0)
+		_check(tv.current_index() == 0 and tv.arrow_side() == 2, "%s: beat 0 no marcó la casilla 0 (%d)" % [tag, tv.current_index()])
+		_check(not ui.charge_is_opening() and arc.charge_index() == ui._arc_map.find([&"cell", 2]), "%s: la carga del golpe no va en el escudo del lado" % tag)
+		ui.clear_telegraph()
+		ui.block_feedback(2, &"perfect")
+		_check(tv.cell_resolved(0) and tv.cell_result(0) == &"perfect" and tv.current_index() == -1, "%s: beat 0 debería quedar perfecto" % tag)
+		_check(tv.row_visible(), "%s: la fila se ocultó entre beats" % tag)
+		# Beat 1: apertura de la izquierda (celda 3).
+		ui.opening_telegraph(0, 0.7, 0.35, 1)
+		await _wait(0.3)
+		_check(tv.current_index() == 1 and tv.arrow_side() == 0, "%s: beat 1 no marcó la casilla 1 (%d)" % [tag, tv.current_index()])
+		_check(ui.charge_is_opening() and arc.charge_index() == ui._arc_map.find([&"cell", 3]), "%s: la carga no va en el sector de espada del lado" % tag)
+		_check(arc.charge_color() == CombatStyle.MELEE, "%s: la carga de la apertura no es naranja" % tag)
+		_check(ui.block_charge() > 0.2 and ui.block_charge() < 1.0, "%s: la carga no avanza (%f)" % [tag, ui.block_charge()])
+		ui.opening_press(0, false)
+		_check(ui.block_locked(0), "%s: opening_press rechazado no bloqueó el sector" % tag)
+		await _wait(0.45)
+		ui.opening_feedback(0, true)
+		_check(tv.cell_resolved(1) and tv.cell_result(1) == &"hit", "%s: la apertura acertada no quedó en verde" % tag)
+		_check(arc.charge_index() == -1 and arc.spark_count() > 0, "%s: el acierto no soltó chispas / no apagó la carga" % tag)
+		_check(ui.block_fx_active(), "%s: el acierto no destella" % tag)
+		# Beat 2: golpe con finta que cambia de lado.
+		ui.telegraph(0, 0.7, 0.2, true)
+		ui.block_telegraph(0, 0.7, 0.2, 2)
+		_check(tv.current_index() == 2 and tv.is_feint(), "%s: beat 2 debería ser una finta en la casilla 2" % tag)
+		ui.retarget(2)
+		_check(tv.arrow_side() == 2 and not tv.is_feint(), "%s: retarget no cambió la flecha" % tag)
+		ui.clear_telegraph()
+		ui.block_feedback(2, &"fail")
+		_check(tv.cell_result(2) == &"fail", "%s: el golpe recibido debería quedar en rojo" % tag)
+		# Beat 3: apertura que se cierra sin toque: fallo gris, sin sacudida.
+		ui.opening_telegraph(2, 0.7, 0.35, 3)
+		_check(tv.current_index() == 3 and arc.charge_index() == ui._arc_map.find([&"cell", 5]), "%s: beat 3 no cargó la espada de la derecha" % tag)
+		ui.opening_feedback(2, false)
+		_check(tv.cell_result(3) == &"miss" and not ui.is_shaking(), "%s: la apertura fallada debería quedar en rojo sin sacudida" % tag)
+		# Golpe fuera de la ronda (beat_index -1): no toca la fila.
+		ui.telegraph(1, 0.3, 0.1, false)
+		ui.block_telegraph(1, 0.3, 0.1, -1)
+		_check(tv.cell_count() == 5 and tv.current_index() == -1, "%s: un golpe extra alteró la fila" % tag)
+		ui.clear_telegraph()
+		ui.block_feedback(1, &"normal")
+		_check(tv.cell_result(2) == &"fail" and tv.cell_result(3) == &"miss", "%s: un golpe extra pisó la marca de otra casilla" % tag)
+		# Beat 4 y fin.
+		ui.telegraph(1, 0.3, 0.1, false)
+		ui.block_telegraph(1, 0.3, 0.1, 4)
+		ui.clear_telegraph()
+		ui.block_feedback(1, &"normal")
+		_check(tv.cell_result(4) == &"normal" and tv.label_text().is_empty(), "%s: beat 4 / sin texto de ronda al final (%s)" % [tag, tv.label_text()])
+		_check(ui.round_result_node() == null, "%s: había cartel antes de round_result" % tag)
+		ui.round_result(0.8, 1.5)
+		await _wait(0.2)
+		var fx: Control = ui.round_result_node()
+		_check(fx != null, "%s: round_result no creó el cartel" % tag)
+		if fx != null:
+			var texts: Array[String] = []
+			var colors: Dictionary = {}
+			for l: Node in fx.find_children("*", "Label", true, false):
+				texts.append((l as Label).text)
+				colors[(l as Label).text] = (l as Label).get_theme_color("font_color")
+			_check(texts == ["80%", "x1.5", "a tu siguiente ataque"], "%s: textos del cartel %s" % [tag, texts])
+			_check(colors.get("x1.5") == DuelUI.PERFECT_GOLD, "%s: x1.5 debería ser dorado" % tag)
+			_check(fx.get_global_rect().position.y >= tv.get_global_rect().position.y, "%s: el cartel está fuera de lugar" % tag)
+		_check(tv.row_visible(), "%s: la fila tachada debería seguir viéndose con el cartel" % tag)
+		_check(ui.prompt_label().modulate.a < 0.05, "%s: el aviso debería ocultarse durante el cartel" % tag)
+		await _wait(1.3)
+		_check(ui.round_result_node() == null, "%s: el cartel no se limpió" % tag)
+		_check(not tv.row_visible(), "%s: la fila no se ocultó tras el resultado" % tag)
+		ui.prompt("Tu turno")
+		_check(ui.prompt_label().modulate.a > 0.99, "%s: un aviso nuevo debería volver a mostrarse" % tag)
+		# Colores de x<1 y x1.
+		for pair: Array in [[0.5, "x0.5", DuelUI.RESULT_RED], [1.0, "x1", Color.WHITE]]:
+			ui.round_result(0.3, float(pair[0]))
+			var node: Control = ui.round_result_node()
+			var found: bool = false
+			for l: Node in node.find_children("*", "Label", true, false):
+				if (l as Label).text == pair[1]:
+					found = true
+					_check((l as Label).get_theme_color("font_color") == pair[2], "%s: color de %s" % [tag, pair[1]])
+			_check(found, "%s: no salió %s" % [tag, pair[1]])
+		await _wait(1.2)
+		# Si el jugador muere no llega round_result: el cartel final oculta la fila.
+		ui.show_grid(DuelUI.Rows.BOTH, false, false)
+		ui.round_start(kinds)
+		ui.telegraph(1, 0.7, 0.2, false)
+		ui.block_telegraph(1, 0.7, 0.2, 0)
+		ui.banner("CAÍSTE")
+		_check(not tv.row_visible() and ui.round_result_node() == null, "%s: el cartel final no ocultó la fila" % tag)
+		ui.banner("")
+		# Y _reset_arc (otro menú) también la suelta.
+		ui.show_grid(DuelUI.Rows.BOTH, false, false)
+		ui.round_start(kinds)
+		ui.show_menu("fácil")
+		_check(not tv.row_visible() and not ui.round_active(), "%s: show_menu no cerró la ronda" % tag)
+		await _wait(0.4)
+	ui.show_menu("difícil")
+
+
+## La fase de muestra de la ronda: casillas oscuras sin flecha, round_show una por
+## una (con finta, marcador de carga y golpe cargado), el arco oscurecido que se
+## puede tocar sin emitir, "¡AHORA!", el llenado de la casilla igual a la carga del
+## sector y la compatibilidad con un Duel que no manda round_show ni round_go.
+func _check_round_show(ui: DuelUI, host: Control) -> void:
+	var arc: ArcMenu = ui.arc_menu()
+	var tv: TelegraphView = ui.telegraph_view()
+	var kinds: Array[StringName] = [&"strike", &"opening", &"charge", &"charged", &"strike"]
+	ui.set_rival("Carroñero", 30, 40)
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		var tag: String = "muestra %s" % ("zurdo" if left else "diestro")
+		ui.show_menu("fácil")
+		await _wait(0.2)
+		ui.show_grid(DuelUI.Rows.BOTH, false, false)
+		ui.round_start(kinds)
+		await _wait(0.3)
+		# round_start: todo oscuro, sin flechas, con el tipo a la vista y sin "RONDA".
+		_check(tv.cell_count() == 5 and tv.is_dark() and tv.is_memorizing(), "%s: round_start no dejó la fila oscura" % tag)
+		_check(tv.label_text().is_empty(), "%s: tras round_start no debería haber MEMORIZA (%s)" % [tag, tv.label_text()])
+		for i: int in 5:
+			_check(tv.cell_kind(i) == kinds[i], "%s: casilla %d es %s" % [tag, i, tv.cell_kind(i)])
+			_check(not tv.cell_has_arrow(i) and not tv.cell_lit(i), "%s: la casilla %d no debería mostrar flecha ni brillo" % [tag, i])
+		_check(ui.memo_active() and ui.arc_brightness() < 0.6, "%s: el arco debería ir oscurecido (%f)" % [tag, ui.arc_brightness()])
+		# Muestra casilla por casilla.
+		ui.round_show(0, &"strike", 2, false, 0.8)
+		_check(tv.show_index() == 0 and tv.cell_lit(0) and tv.cell_has_arrow(0) and tv.cell_side(0) == 2, "%s: round_show(0) no marcó la casilla" % tag)
+		_check(tv.label_text() == "MEMORIZA" and not tv.label_text().contains("RONDA"), "%s: tras round_show falta MEMORIZA (%s)" % [tag, tv.label_text()])
+		_check(not tv.cell_has_arrow(1) and not tv.cell_lit(1), "%s: la casilla 1 no debería mostrarse aún" % tag)
+		ui.round_show(1, &"opening", 0, true, 0.8)
+		_check(tv.show_index() == 1 and tv.cell_lit(1) and not tv.cell_lit(0), "%s: la casilla 0 debería oscurecerse al mostrar la 1" % tag)
+		_check(tv.cell_has_arrow(0) and tv.cell_side(0) == 2, "%s: la casilla 0 perdió su flecha" % tag)
+		_check(tv.cell_has_arrow(1) and tv.cell_feint(1) and tv.cell_side(1) == 0 and not tv.cell_feint(0), "%s: la finta no lleva '?' del lado falso" % tag)
+		_check(not tv.cell_has_arrow(2) and not tv.cell_has_arrow(3) and not tv.cell_has_arrow(4), "%s: las siguientes deberían seguir sin flecha" % tag)
+		# El marcador de carga se marca sin flecha; el golpe cargado, con flecha.
+		ui.round_show(2, &"charge", -1, false, 0.8)
+		_check(tv.cell_lit(2) and not tv.cell_has_arrow(2) and tv.cell_kind(2) == &"charge", "%s: el marcador de carga debería marcarse sin flecha" % tag)
+		ui.round_show(3, &"charged", 1, false, 0.8)
+		_check(tv.cell_lit(3) and tv.cell_has_arrow(3) and tv.cell_kind(3) == &"charged" and tv.cell_side(3) == 1, "%s: el golpe cargado no se marcó con su flecha" % tag)
+		_check(ui.arc_brightness() < 0.6 and tv.is_memorizing(), "%s: el arco debería seguir oscuro durante la muestra" % tag)
+		# Durante la muestra el arco se toca: destello local y ningún evento.
+		_events.clear()
+		var cell: int = ui._arc_map.find([&"cell", 1])
+		await _tap(ui.point_for(&"cell", 1))
+		_check(_events.is_empty(), "%s: tocar durante la muestra emitió %s" % [tag, _events])
+		_check(arc._marked == cell, "%s: el toque no destelló en su sector" % tag)
+		ui.round_show(4, &"strike", 1, false, 0.8)
+		# round_go: arco normal, "¡AHORA!" que se va, casillas oscuras con su flecha.
+		ui.round_go(0.6)
+		_check(not ui.memo_active() and ui.arc_brightness() > 0.99, "%s: round_go no devolvió el brillo al arco" % tag)
+		_check(tv.label_text() == "¡AHORA!" and tv.go_active() and not tv.is_memorizing(), "%s: round_go no puso ¡AHORA! (%s)" % [tag, tv.label_text()])
+		_check(tv.is_dark() and tv.cell_lit(0) == false and tv.cell_has_arrow(0) and tv.cell_has_arrow(4), "%s: tras round_go las casillas siguen oscuras con flecha" % tag)
+		_events.clear()
+		await _tap(ui.point_for(&"cell", 1))  # ya cuenta (con Duel real se ignora fuera de beats)
+		_check(_events == [[&"cell", 1]], "%s: tras round_go el toque debería emitir (%s)" % [tag, _events])
+		await _wait(0.6)
+		_check(tv.label_text().is_empty() and not tv.go_active(), "%s: ¡AHORA! no se fue (%s)" % [tag, tv.label_text()])
+		# Ejecución: la casilla se llena con la misma carga que el sector.
+		ui.telegraph(2, 0.8, 0.25, false)
+		ui.block_telegraph(2, 0.8, 0.25, 0)
+		_check(not tv.is_dark() and tv.current_index() == 0 and tv.cell_lit(0), "%s: el beat 0 no iluminó la casilla" % tag)
+		await _wait(0.35)
+		var bidx: int = ui._arc_map.find([&"cell", 2])
+		_check(arc.charge_index() == bidx and tv.fill_progress() > 0.2, "%s: la casilla no se llena (%f)" % [tag, tv.fill_progress()])
+		_check(is_equal_approx(tv.fill_progress(), arc._charge) and is_equal_approx(tv.fill_window(), arc._charge_win),
+				"%s: el llenado (%f) no coincide con la carga del sector (%f)" % [tag, tv.fill_progress(), arc._charge])
+		_check(is_equal_approx(tv.fill_window(), 0.25 / 0.8), "%s: la franja dorada de la casilla es %f" % [tag, tv.fill_window()])
+		ui.block_press(2, false)
+		_check(tv.fill_locked(), "%s: la X de candado no se refleja en la casilla" % tag)
+		ui.clear_telegraph()
+		ui.block_feedback(2, &"perfect")
+		_check(tv.fill_progress() == 0.0 and tv.cell_result(0) == &"perfect", "%s: al resolver, la casilla debe vaciarse" % tag)
+		# Apertura: el llenado de la casilla también sigue a la carga naranja.
+		ui.opening_telegraph(0, 0.8, 0.35, 1)
+		await _wait(0.3)
+		_check(is_equal_approx(tv.fill_progress(), arc._charge) and tv.fill_progress() > 0.2 and ui.charge_is_opening(),
+				"%s: el llenado de la apertura no sigue a su carga" % tag)
+		_check(tv.cell_feint(1) == tv.is_feint(), "%s: la finta mostrada y la actual no coinciden" % tag)
+		ui.opening_feedback(0, true)
+		ui.round_result(0.5, 1.0)
+		await _wait(0.3)
+		ui.show_menu("fácil")
+		await _wait(0.3)
+		_check(not ui.memo_active() and ui.arc_brightness() > 0.99, "%s: el menú nuevo dejó el arco oscuro" % tag)
+	# Compatibilidad: un Duel viejo no manda round_show ni round_go.
+	ui.show_menu("fácil")
+	await _wait(0.2)
+	ui.show_grid(DuelUI.Rows.BOTH, false, false)
+	ui.round_start(kinds)
+	await _wait(0.2)
+	_check(tv.is_memorizing() and ui.memo_active(), "compat: tras round_start debería haber muestra")
+	ui.telegraph(0, 0.8, 0.25, false)
+	ui.block_telegraph(0, 0.8, 0.25, 0)
+	await _wait(0.3)
+	_check(not tv.is_memorizing() and not tv.is_dark() and tv.label_text().is_empty() and ui.arc_brightness() > 0.99,
+			"compat: el primer telegraph debía cerrar la muestra y devolver el arco")
+	_check(tv.current_index() == 0 and tv.cell_has_arrow(0) and tv.arrow_side() == 0 and not tv.cell_has_arrow(1), "compat: la casilla actual debería traer su flecha")
+	_check(tv.fill_progress() > 0.1 and is_equal_approx(tv.fill_progress(), arc._charge), "compat: la casilla no se llena")
+	ui.clear_telegraph()
+	ui.block_feedback(0, &"normal")
+	# round_show sueltos (fuera de una muestra) no rompen nada.
+	ui.round_show(2, &"strike", 1, false, 0.8)
+	_check(not tv.cell_has_arrow(2), "compat: un round_show fuera de la muestra no debería marcar")
+	ui.round_go(0.6)
+	_check(tv.label_text().is_empty(), "compat: un round_go fuera de la muestra no debería poner texto")
+	ui.round_result(0.5, 1.0)
+	await _wait(0.2)
+	ui.show_menu("difícil")
+
+
+## El layout de la ronda: escudos en el aro de afuera (r 374-500) y espadas ACTIVAS
+## en el de adentro (r 220-340), en el naranja de CombatStyle.MELEE.
+func _check_round_layout(ui: DuelUI, arc: ArcMenu, tag: String) -> void:
+	_check(arc.entry_count() == 6, "%s: la ronda debería tener 6 celdas (%d)" % [tag, arc.entry_count()])
+	for cell: int in 6:
+		var e: Dictionary = arc._entries[ui._arc_map.find([&"cell", cell])]
+		var ring: int = int(e.ring)
+		_check(not bool(e.disabled), "%s: la celda %d debería estar activa" % [tag, cell])
+		if cell < 3:
+			_check(is_equal_approx(ArcMenu.RING_IN[ring], 374.0) and is_equal_approx(ArcMenu.RING_OUT[ring], 500.0),
+					"%s: el escudo %d debería ir en r 374-500 (anillo %d)" % [tag, cell, ring])
+		else:
+			_check(is_equal_approx(ArcMenu.RING_IN[ring], 220.0) and is_equal_approx(ArcMenu.RING_OUT[ring], 340.0),
+					"%s: la espada %d debería ir en r 220-340 (anillo %d)" % [tag, cell, ring])
+			_check(Color(e.color) == CombatStyle.MELEE and e.icon == &"sword", "%s: la espada %d no es naranja" % [tag, cell])
+
+
+## Insignias del multiplicador: aparecen con != 1.0, siguen al menú, y se ocultan con 1.0.
+func _check_multiplier(ui: DuelUI, host: Control) -> void:
+	var bounds: Rect2 = Rect2(Vector2.ZERO, host.size)
+	var spells: Array = [{"name": "Fuego", "cost": 4}]
+	var items: Array = [{"name": "Poción", "desc": "Cura 30", "count": 2}]
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		var tag: String = "insignia %s" % ("zurdo" if left else "diestro")
+		ui.set_multiplier(1.0)
+		ui.show_menu("fácil")
+		await _wait(0.3)
+		_check(ui.visible_badges().is_empty(), "%s: con x1 no debería haber insignias" % tag)
+		ui.set_multiplier(1.5)
+		var badges: Array[MultBadge] = ui.visible_badges()
+		_check(badges.size() == 2, "%s: el menú debería tener 2 insignias (%d)" % [tag, badges.size()])
+		for i: int in badges.size():
+			var b: MultBadge = badges[i]
+			var c: Vector2 = b.get_global_rect().get_center()
+			_check(bounds.encloses(b.get_global_rect()), "%s: la insignia %d se sale %s" % [tag, i, b.get_global_rect()])
+			_check(c.distance_to(ui.menu_point(i)) < 150.0, "%s: la insignia %d no está pegada a su sector (%f)" % [tag, i, c.distance_to(ui.menu_point(i))])
+			_check(is_equal_approx(b.mult, 1.5) and MultBadge.mult_text(b.mult) == "x1.5", "%s: texto %s" % [tag, MultBadge.mult_text(b.mult)])
+		# Sigue al menú.
+		ui.show_grid(DuelUI.Rows.BOTTOM, true, true)
+		await _wait(0.2)
+		_check(ui.visible_badges().size() == 1, "%s: en el ataque debería haber 1 insignia (%d)" % [tag, ui.visible_badges().size()])
+		ui.show_spells(spells, 9)
+		_check(ui.visible_badges().size() == 1, "%s: en hechizos debería haber 1 insignia" % tag)
+		ui.show_items(items)
+		_check(ui.visible_badges().is_empty(), "%s: en items no debería haber insignia" % tag)
+		ui.show_grid(DuelUI.Rows.BOTH, false, false, true)
+		_check(ui.visible_badges().is_empty(), "%s: en canción no debería haber insignia" % tag)
+		ui.show_menu("fácil")
+		_check(ui.visible_badges().size() == 2, "%s: al volver al menú deberían volver las insignias" % tag)
+		# Menos de x1: rojo apagado.
+		ui.set_multiplier(0.75)
+		_check(ui.visible_badges().size() == 2 and ui.visible_badges()[0].accent() == MultBadge.MUTED_RED, "%s: x0.75 debería ir en rojo apagado" % tag)
+		# En la ronda del rival no hay insignias.
+		ui.show_grid(DuelUI.Rows.BOTH, false, false)
+		ui.round_start([&"strike", &"opening"])
+		_check(ui.visible_badges().is_empty(), "%s: en la ronda no debería haber insignias" % tag)
+		ui.set_multiplier(1.0)
+		ui.show_menu("fácil")
+		_check(ui.visible_badges().is_empty(), "%s: con x1 se ocultan" % tag)
+	ui.show_menu("difícil")
+
+
+## Barra de postura del rival, guardia rota y placa del turno bonus.
+func _check_posture(host: Control) -> void:
+	var ui: DuelUI = DuelUI.new()
+	host.add_child(ui)
+	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.show()
+	ui.set_stats(20, 30, 3, 4, 5, 8)
+	ui.set_rival("Carroñero", 30, 40)
+	await _wait(0.1)
+	var d: RivalDial = ui.rival_dial()
+	_check(not d.posture_visible(), "postura: no debería verse antes de posture_changed")
+	ui.posture_changed(55.0, 100.0)
+	_check(d.posture_visible() and is_equal_approx(d.posture_value(), 55.0) and is_equal_approx(d.posture_max(), 100.0), "postura: posture_changed no actualizó (%s/%s)" % [d.posture_value(), d.posture_max()])
+	ui.posture_changed(30.0, 100.0)
+	_check(is_equal_approx(d.posture_value(), 30.0) and d.posture_trail() > 30.0, "postura: al bajar debería haber estela (%s)" % d.posture_trail())
+	await _wait(0.9)
+	_check(is_equal_approx(d.posture_trail(), 30.0), "postura: la estela no se encogió (%s)" % d.posture_trail())
+	# La barra queda dentro de la pantalla y sin tapar el texto de piedra, en diestro y zurdo.
+	var bounds: Rect2 = Rect2(Vector2.ZERO, host.size)
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		ui.say("Carroñero: \"Grr\"\n◆ Piedra: Carroñero: más débil que tú (85). Débil a Fuego.")
+		await _wait(0.05)
+		var tag: String = "zurdo" if left else "diestro"
+		var rr: Rect2 = d.reading_rect()
+		_check(rr.size != Vector2.ZERO, "postura %s: no hay lectura" % tag)
+		var outline: PackedVector2Array = d.posture_outline()
+		var inside: bool = true
+		var hits: bool = false
+		for p: Vector2 in outline:
+			if not bounds.grow(0.5).has_point(p):
+				inside = false
+			if rr.has_point(p):
+				hits = true
+		_check(inside, "postura %s: la barra se sale de la pantalla" % tag)
+		_check(not hits, "postura %s: la barra tapa el texto de piedra %s" % [tag, rr])
+		_check(d.bubble_top() > d.dial_radius() + 18.0, "postura %s: el globo no deja lugar a la barra" % tag)
+	ui.left_handed = false
+	ui.apply_hand()
+	# Guardia rota: barra en pedazos, franja y sacudida del dial.
+	ui.posture_break()
+	_check(d.posture_broken() and d.shard_count() >= 8 and d.shard_count() <= 10, "postura: la barra no quedó rota (%d pedazos)" % d.shard_count())
+	var gb: Control = ui.guard_banner()
+	_check(gb.visible and gb.call("running") and gb.call("text") == "¡GUARDIA ROTA!" and gb.call("sub_text") == "pierde su ronda · 2 turnos para ti", "postura: no salió la franja de guardia rota")
+	_check(gb.mouse_filter == Control.MOUSE_FILTER_IGNORE, "postura: la franja captura toques")
+	await _wait(0.1)
+	_check(ui.is_shaking() and d.position != Vector2.ZERO, "postura: no hubo sacudida")
+	await _wait(0.5)
+	_check(gb.get_global_rect().encloses(Rect2(Vector2.ZERO, host.size)), "postura: la franja no cubre la pantalla")
+	await _wait(0.6)
+	_check(not gb.visible, "postura: la franja no se fue a ~1 s")
+	_check(d.posture_broken() and d.posture_spread() > 0.99 and d.position == Vector2.ZERO, "postura: la barra debe seguir rota tras la franja")
+	# Con screen_shake apagado, la pantalla no se sacude (el dial sí).
+	ui.settings = ControlSettings.new()
+	ui.settings.screen_shake = false
+	ui.posture_break()
+	_check(not ui.is_shaking(), "postura: screen_shake apagado igual sacudió la pantalla")
+	ui.settings = null
+	# Turno bonus mientras la guardia sigue rota.
+	ui.set_multiplier(2.25)
+	ui.bonus_turn(1, 2)
+	var bp: Control = ui.bonus_plate()
+	_check(bp.visible and bp.call("is_shown") and bp.call("title_text") == "TURNO 1 DE 2" and bp.call("mult_text") == "ataque x2.25", "bonus: texto '%s' / '%s'" % [bp.call("title_text"), bp.call("mult_text")])
+	_check(bp.mouse_filter == Control.MOUSE_FILTER_IGNORE, "bonus: la placa captura toques")
+	await _wait(1.6)
+	_check(bp.visible and is_equal_approx(float(bp.call("current_scale")), 0.62), "bonus: la placa no quedó pequeña y fija (%s)" % bp.call("current_scale"))
+	ui.bonus_turn(2, 2)
+	_check(bp.call("title_text") == "TURNO 2 DE 2", "bonus: segundo turno '%s'" % bp.call("title_text"))
+	ui.set_multiplier(1.0)
+	_check(bp.call("mult_text") == "", "bonus: con x1 no debe haber línea de ataque")
+	ui.set_multiplier(3.0)
+	_check(bp.call("mult_text") == "ataque x3", "bonus: x3 '%s'" % bp.call("mult_text"))
+	# Se oculta al empezar la ronda del rival.
+	ui.show_grid(DuelUI.Rows.BOTH, false, false)
+	ui.round_start([&"strike", &"opening"])
+	_check(not bp.visible and bp.call("title_text") == "", "bonus: la placa sigue tras round_start")
+	# Si coincide con "TU TURNO", sale justo después.
+	ui.set_multiplier(1.5)
+	ui.show_menu()
+	_check(ui.turn_banner().visible, "bonus: no hay franja TU TURNO")
+	ui.bonus_turn(1, 2)
+	_check(bp.call("title_text") == "TURNO 1 DE 2" and not bp.call("is_shown"), "bonus: debería esperar a la franja de turno")
+	await _wait(0.9)
+	_check(bp.call("is_shown"), "bonus: no salió tras la franja de turno")
+	# El cartel final la quita.
+	ui.banner("¡VICTORIA!")
+	_check(not bp.visible, "bonus: la placa sigue con el cartel final")
+	ui.banner("")
+	# Recuperar restaura la barra.
+	ui.posture_recover()
+	_check(d.posture_recovering(), "postura: recover no empezó")
+	await _wait(0.6)
+	_check(not d.posture_broken() and not d.posture_recovering() and is_equal_approx(d.posture_value(), d.posture_max()) and is_equal_approx(d.posture_spread(), 0.0), "postura: recover no restauró la barra")
+	ui.posture_changed(100.0, 100.0)
+	_check(not d.posture_broken() and is_equal_approx(d.posture_value(), 100.0), "postura: posture_changed tras recuperar")
+	ui.queue_free()
+
+
 func _tap(pos: Vector2) -> void:
 	await _wait(0.2)  # pasa el candado de SWAP_LOCK_MS
 	var screen: Vector2 = get_viewport().get_screen_transform() * pos
