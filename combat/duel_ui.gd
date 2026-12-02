@@ -65,12 +65,15 @@ const FLOAT_RISE: float = 60.0
 const SHAKE_TIME: float = 0.15
 const SHAKE_HIT: float = 6.0
 const SHAKE_HURT: float = 9.0
+const SHAKE_BREAK: float = 8.0
 ## Metros que mueve h_offset/v_offset de la cámara 3D por cada px de sacudida.
 const CAM_UNITS_PER_PX: float = 0.004
 const _VIGNETTE: GDScript = preload("res://ui/combat/hit_vignette.gd")
 const _TURN_BANNER: GDScript = preload("res://ui/combat/turn_banner.gd")
 const _FLASH: GDScript = preload("res://ui/combat/screen_flash.gd")
 const _END_BANNER: GDScript = preload("res://ui/combat/end_banner.gd")
+const _GUARD_BANNER: GDScript = preload("res://ui/combat/guard_banner.gd")
+const _BONUS_PLATE: GDScript = preload("res://ui/combat/bonus_plate.gd")
 ## Fundido del arco al salir un cartel final.
 const ARC_FADE: float = 0.15
 ## Brillo del arco durante la muestra de la ronda (se puede tocar, pero apagado).
@@ -133,6 +136,8 @@ var _shaking: bool = false
 var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _turn_banner: Control
 var _end_banner: Control
+var _guard_banner: Control  # guard_banner.gd
+var _bonus_plate: Control  # bonus_plate.gd
 var _arc_fade: Tween
 var _hud_fade: Tween
 var _end_narr: String = ""
@@ -618,6 +623,51 @@ func _sync_row_top() -> void:
 	_telegraph.top_limit = bottom + 10.0 if bottom > 0.0 else 0.0
 
 
+# --- Postura del rival ---------------------------------------------------------
+
+## Valor de la postura del rival (al inicio del duelo y en cada cambio).
+func posture_changed(value: float, max_value: float = 1.0) -> void:
+	_dial.set_posture(value, max_value)
+
+
+## La guardia se rompe: barra en pedazos, sacudida y franja "¡GUARDIA ROTA!".
+func posture_break() -> void:
+	_dial.break_posture()
+	shake(SHAKE_BREAK)
+	_guard_banner.call("play", left_handed)
+
+
+## La barra se recompone y se llena de nuevo.
+func posture_recover() -> void:
+	_dial.recover_posture()
+
+
+## Placa "TURNO index DE total" de los turnos con la guardia rota. Si la franja
+## "TU TURNO" sigue en pantalla, sale justo después.
+func bonus_turn(index: int, total: int = 2) -> void:
+	_sync_row_top()
+	_bonus_plate.set("center_y", _bonus_center_y())
+	var delay: float = 0.0
+	if _turn_banner.visible and _turn_banner.call("running"):
+		delay = float(_turn_banner.call("remaining"))
+	_bonus_plate.call("play", index, total, _mult, delay)
+
+
+## Para las pruebas: la placa del turno bonus y la franja de guardia rota.
+func bonus_plate() -> Control:
+	return _bonus_plate
+
+
+func guard_banner() -> Control:
+	return _guard_banner
+
+
+## Centro vertical de la placa: donde va la fila de casillas en la ronda.
+func _bonus_center_y() -> float:
+	var half: float = TelegraphView.TILE * 0.5 * ArcMenu.scale_for(size.x)
+	return maxf(size.y * TelegraphView.ROW_Y, _telegraph.top_limit + half)
+
+
 # --- Ronda del rival ----------------------------------------------------------
 
 ## Empieza la ronda: la fila del centro con TODAS las casillas (golpe = escudo,
@@ -625,6 +675,7 @@ func _sync_row_top() -> void:
 ## pantalla con BOTH, el layout de ronda (escudos r 374-500, espadas r 220-340).
 func round_start(kinds: Array) -> void:
 	_clear_result()
+	_bonus_plate.call("clear")
 	var was_block: bool = _block_layout()
 	_round = true
 	_sync_row_top()
@@ -781,6 +832,7 @@ func round_active() -> bool:
 ## espadas en la cuadrícula de ataque y de la lista de hechizos).
 func set_multiplier(mult: float) -> void:
 	_mult = mult
+	_bonus_plate.call("set_mult", mult)
 	_update_badges()
 
 
@@ -1240,6 +1292,8 @@ func banner(text: String) -> void:
 	_round = false
 	_end_memo()
 	_turn_banner.call("clear")
+	_guard_banner.call("clear")
+	_bonus_plate.call("clear")
 	_telegraph.hide_row(true)
 	_clear_result()
 	_update_badges()
@@ -1325,6 +1379,8 @@ func _on_visibility_changed() -> void:
 	_clear_result()
 	_turn_owner = &""
 	_turn_banner.call("clear")
+	_guard_banner.call("clear")
+	_bonus_plate.call("clear")
 	if not visible:
 		_pending_turn = &""
 		_end_banner.call("clear")
@@ -1414,6 +1470,10 @@ func _build() -> void:
 		_badges.append(badge)
 	resized.connect(_update_badges)
 
+	# Placa del turno bonus: donde va la fila (que en tu turno no se ve); bajo los carteles.
+	_bonus_plate = _BONUS_PLATE.new()
+	add_child(_bonus_plate)
+
 	# Fila de casillas del aviso: sobre el HUD y bajo los carteles (viñeta, final, turno).
 	_telegraph = TelegraphView.new()
 	_telegraph.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1429,6 +1489,9 @@ func _build() -> void:
 
 	_turn_banner = _TURN_BANNER.new()
 	add_child(_turn_banner)
+
+	_guard_banner = _GUARD_BANNER.new()
+	add_child(_guard_banner)
 
 	_flash = _FLASH.new()
 	add_child(_flash)

@@ -82,6 +82,13 @@ func running() -> bool:
 	return _tween != null and _tween.is_valid() and _tween.is_running()
 
 
+## Segundos que le faltan a la franja en pantalla (0 si no hay).
+func remaining() -> float:
+	if not running():
+		return 0.0
+	return maxf(_times[0] + _times[1] + _times[2] - _t, 0.0)
+
+
 func kind() -> StringName:
 	return _kind
 

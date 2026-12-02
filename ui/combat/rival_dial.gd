@@ -12,6 +12,18 @@ extends Control
 ## Margen superior al pivote (DuelUI ya está dentro de la zona segura).
 const TOP_MARGIN: float = 8.0
 const BASE_R: float = 236.0
+## Barra de postura: aro delgado pegado por fuera de la base (r 240-252, con su
+## borde llega a ~254). POST_PAD es lo que la base "crece" por ella: el estado, la
+## lectura de la piedra y el globo se corren esa distancia.
+const POST_R0: float = 240.0
+const POST_R1: float = 252.0
+const POST_PAD: float = 20.0
+const POST_A0: float = 2.0
+const POST_A1: float = 88.0
+const POST_SHARDS: int = 9
+const POST_BREAK_TIME: float = 0.35
+const POST_RECOVER_TIME: float = 0.4
+const SHAKE_DIAL_TIME: float = 0.22
 const HP_R0: float = 176.0
 const HP_R1: float = 204.0
 const HP_A0: float = 2.0
@@ -42,6 +54,11 @@ const COLOR_STONE: Color = Color8(22, 17, 28, 230)
 ## Color de la gema del rival (más adelante, uno por rival).
 const GEM_COLOR: Color = Color8(110, 200, 190)
 const COLOR_STATUS: Color = Color(1, 0.85, 0.3)
+const COLOR_POSTURE: Color = Color8(225, 205, 150)
+const COLOR_POSTURE_BACK: Color = Color8(66, 56, 44, 235)
+## Pedazos de la barra rota: hueso apagado y ceniza, con filo dorado (no rojo: la vida ya lo es).
+const SHARD_COLORS: Array[Color] = [Color8(150, 146, 138), Color8(176, 166, 144)]
+const SHARD_EDGE: Color = Color8(232, 190, 80)
 
 var left_handed: bool = false:
 	set(value):
@@ -73,6 +90,22 @@ var _trail_hp: float = 1.0
 var _trail_wait: float = 0.0
 var _trail_from: float = 1.0
 var _trail_t: float = 0.0
+## Postura (ver set_posture / break_posture / recover_posture).
+var _post_on: bool = false
+var _post: float = 0.0
+var _post_max: float = 1.0
+var _post_trail: float = 0.0
+var _post_wait: float = 0.0
+var _post_from: float = 0.0
+var _post_t: float = 0.0
+var _broken: bool = false
+## 0 = pedazos en su sitio, 1 = dispersos del todo.
+var _spread: float = 0.0
+## 0..1 mientras la barra se recompone (-1 = no).
+var _rec: float = -1.0
+var _shards: Array[Dictionary] = []
+var _post_tween: Tween
+var _dial_tween: Tween
 
 
 func _init() -> void:
@@ -107,7 +140,7 @@ func dial_radius() -> float:
 
 ## Y (local) donde puede empezar el globo de diálogo: justo bajo el dial y su texto.
 func bubble_top() -> float:
-	return pivot().y + (BASE_R + BUBBLE_GAP) * _scale()
+	return pivot().y + (BASE_R + POST_PAD + BUBBLE_GAP) * _scale()
 
 
 func _pt(r: float, deg: float) -> Vector2:
@@ -185,9 +218,225 @@ func _process(delta: float) -> void:
 			_trail_hp = lerpf(_trail_from, float(_hp), clampf(_trail_t, 0.0, 1.0))
 			if _trail_t >= 1.0:
 				_trail_hp = float(_hp)
+	if _post_trail > _post:
+		if _post_wait > 0.0:
+			_post_wait -= delta
+			if _post_wait <= 0.0:
+				_post_from = _post_trail
+				_post_t = 0.0
+		else:
+			_post_t += delta / TRAIL_SHRINK
+			_post_trail = lerpf(_post_from, _post, clampf(_post_t, 0.0, 1.0))
+			if _post_t >= 1.0:
+				_post_trail = _post
 	queue_redraw()
-	if _hp_flash <= 0.0 and _trail_hp <= float(_hp):
+	if _hp_flash <= 0.0 and _trail_hp <= float(_hp) and _post_trail <= _post:
 		set_process(false)
+
+
+# --- Postura -----------------------------------------------------------------
+
+## Valor de la postura (0..max). La barra se vacía como la vida: anclada abajo,
+## con una estela corta. Con la guardia rota no cambia nada hasta recover_posture.
+func set_posture(value: float, max_value: float) -> void:
+	var m: float = maxf(max_value, 0.001)
+	var v: float = clampf(value, 0.0, m)
+	if _post_on and not _broken and v < _post:
+		if _post_trail < _post:
+			_post_trail = _post
+		_post_wait = TRAIL_HOLD
+		_post_t = 0.0
+		set_process(true)
+	elif not _post_on or _post_trail < v:
+		_post_trail = v
+	_post_on = true
+	_post = v
+	_post_max = m
+	_post_trail = clampf(_post_trail, _post, _post_max)
+	queue_redraw()
+
+
+func posture_value() -> float:
+	return _post
+
+
+func posture_max() -> float:
+	return _post_max
+
+
+func posture_visible() -> bool:
+	return _post_on
+
+
+func posture_trail() -> float:
+	return _post_trail
+
+
+func posture_broken() -> bool:
+	return _broken
+
+
+## 0 = pedazos en su sitio, 1 = dispersos del todo (para las pruebas).
+func posture_spread() -> float:
+	return _spread
+
+
+func posture_recovering() -> bool:
+	return _rec >= 0.0
+
+
+func shard_count() -> int:
+	return _shards.size()
+
+
+## Contorno (local) del aro completo, con su borde: la zona que ocupa la barra.
+func posture_outline() -> PackedVector2Array:
+	var k: float = _scale()
+	return _sector(POST_R0 * k - 1.5, POST_R1 * k + 1.5, POST_A0, POST_A1)
+
+
+func _kill_post_tween() -> void:
+	if _post_tween:
+		_post_tween.kill()
+		_post_tween = null
+
+
+## La guardia se rompe: la barra salta en pedazos y queda rota hasta recover_posture.
+func break_posture() -> void:
+	_post_on = true
+	_kill_post_tween()
+	_broken = true
+	_rec = -1.0
+	_post = 0.0
+	_post_trail = 0.0
+	_make_shards()
+	shake_dial(7.0)
+	if is_inside_tree():
+		_spread = 0.0
+		_post_tween = create_tween()
+		_post_tween.tween_method(_set_spread, 0.0, 1.0, POST_BREAK_TIME).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	else:
+		_spread = 1.0
+	queue_redraw()
+
+
+## Los pedazos se recomponen y la barra se llena de nuevo, con un brillo.
+func recover_posture() -> void:
+	_post_on = true
+	_kill_post_tween()
+	if not _broken:
+		_post = _post_max
+		_post_trail = _post_max
+		queue_redraw()
+		return
+	_rec = 0.0
+	if is_inside_tree():
+		_post_tween = create_tween()
+		_post_tween.tween_method(_set_recover, 0.0, 1.0, POST_RECOVER_TIME)
+		_post_tween.tween_callback(_finish_recover)
+	else:
+		_finish_recover()
+
+
+func _set_spread(v: float) -> void:
+	_spread = v
+	queue_redraw()
+
+
+func _set_recover(v: float) -> void:
+	_rec = v
+	queue_redraw()
+
+
+func _finish_recover() -> void:
+	_broken = false
+	_rec = -1.0
+	_spread = 0.0
+	_post = _post_max
+	_post_trail = _post_max
+	queue_redraw()
+
+
+## Cada pedazo sale con un desplazamiento y un giro propios (semilla fija: se ve igual siempre).
+func _make_shards() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 7
+	_shards.clear()
+	for i: int in POST_SHARDS:
+		_shards.append({
+			"radial": rng.randf_range(-8.0, 6.0),
+			"slide": rng.randf_range(-10.0, 10.0),
+			"rot": rng.randf_range(-0.5, 0.5),
+		})
+
+
+## Sacudida corta del dial (no mueve el resto de la pantalla).
+func shake_dial(amp: float) -> void:
+	if _dial_tween:
+		_dial_tween.kill()
+	position = Vector2.ZERO
+	if not is_inside_tree():
+		return
+	_dial_tween = create_tween()
+	_dial_tween.tween_method(_shake_dial_step.bind(amp), 0.0, 1.0, SHAKE_DIAL_TIME)
+	_dial_tween.tween_callback(func() -> void: position = Vector2.ZERO)
+
+
+func _shake_dial_step(u: float, amp: float) -> void:
+	var t: float = u * 28.0
+	position = Vector2(sin(t * 1.7), cos(t * 2.3)) * amp * (1.0 - u) * _scale()
+
+
+func _draw_posture(k: float) -> void:
+	if not _post_on:
+		return
+	var back: PackedVector2Array = _sector(POST_R0 * k, POST_R1 * k, POST_A0, POST_A1)
+	draw_colored_polygon(back, COLOR_POSTURE_BACK)
+	if _broken:
+		_draw_shards(k)
+	else:
+		var frac: float = clampf(_post / _post_max, 0.0, 1.0)
+		var trail: float = clampf(_post_trail / _post_max, 0.0, 1.0)
+		var span: float = POST_A1 - POST_A0
+		if trail > frac:
+			draw_colored_polygon(_sector(POST_R0 * k, POST_R1 * k, POST_A1 - span * trail, POST_A1 - span * frac), Color(1, 1, 1, 0.92))
+		if frac > 0.0:
+			var fill: PackedVector2Array = _sector(POST_R0 * k, POST_R1 * k, POST_A1 - span * frac, POST_A1)
+			draw_colored_polygon(fill, COLOR_POSTURE)
+			_outline(fill, CombatStyle.OUTLINE, 2.0)
+	_outline(back, CombatStyle.OUTLINE, 3.0)
+	if _rec >= 0.0:
+		var glow: float = sin(PI * clampf(_rec, 0.0, 1.0))
+		draw_colored_polygon(_sector(POST_R0 * k - 1.5, POST_R1 * k + 1.5, POST_A0, POST_A1), Color(1.0, 0.95, 0.7, 0.85 * glow))
+
+
+func _draw_shards(k: float) -> void:
+	# Dispersión: el salto (con rebote) o, al recomponerse, de vuelta a su sitio.
+	var e: float = _spread
+	if _rec >= 0.0:
+		var q: float = 1.0 - clampf(_rec, 0.0, 1.0)
+		e = q * q
+	var span: float = POST_A1 - POST_A0
+	var gap: float = 1.2
+	for i: int in mini(_shards.size(), POST_SHARDS):
+		var a0: float = POST_A0 + span * float(i) / POST_SHARDS + gap * 0.5
+		var a1: float = POST_A0 + span * float(i + 1) / POST_SHARDS - gap * 0.5
+		var pts: PackedVector2Array = _sector(POST_R0 * k, POST_R1 * k, a0, a1)
+		var mid: Vector2 = _pt((POST_R0 + POST_R1) * 0.5 * k, (a0 + a1) * 0.5)
+		var radial: Vector2 = (mid - pivot()).normalized()
+		var tangent: Vector2 = Vector2(-radial.y, radial.x)
+		var sh: Dictionary = _shards[i]
+		var off: Vector2 = (radial * float(sh.radial) + tangent * float(sh.slide)) * k * e
+		var rot: float = float(sh.rot) * e
+		var moved: PackedVector2Array = PackedVector2Array()
+		for p: Vector2 in pts:
+			moved.append(mid + (p - mid).rotated(rot) + off)
+		var col: Color = SHARD_COLORS[i % 2]
+		if _rec >= 0.0:
+			col = col.lerp(COLOR_POSTURE, clampf(_rec, 0.0, 1.0))
+		draw_colored_polygon(moved, col)
+		_outline(moved, CombatStyle.OUTLINE, 3.5)
+		_outline(moved, SHARD_EDGE, 1.8)
 
 
 # --- Ajuste del nombre -------------------------------------------------------
@@ -282,6 +531,7 @@ func _draw() -> void:
 		draw_colored_polygon(fill, COLOR_HP.lerp(Color.WHITE, _hp_flash))
 		_outline(fill, CombatStyle.OUTLINE, 3.0)
 	_outline(back, CombatStyle.OUTLINE, 3.0)
+	_draw_posture(k)
 	_draw_gem(k)
 	_draw_name(k)
 	_draw_notes(k)
@@ -353,7 +603,7 @@ func _draw_notes(k: float) -> void:
 	var w: float = minf(size.x * 0.45, 320.0)
 	var x: float = 12.0 if not left_handed else size.x - 12.0 - w
 	var align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT if not left_handed else HORIZONTAL_ALIGNMENT_RIGHT
-	var y: float = pivot().y + BASE_R * k + 26.0
+	var y: float = pivot().y + (BASE_R + POST_PAD) * k + 26.0
 	if not status_text.is_empty():
 		draw_string_outline(font, Vector2(x, y), status_text, align, w, 24, 6, CombatStyle.OUTLINE)
 		draw_string(font, Vector2(x, y), status_text, align, w, 24, COLOR_STATUS)
@@ -375,7 +625,7 @@ func reading_rect() -> Rect2:
 	if reading_text.is_empty():
 		return Rect2()
 	var font: Font = get_theme_default_font()
-	var gap: float = BASE_R * _scale() + READING_GAP
+	var gap: float = (BASE_R + POST_PAD) * _scale() + READING_GAP
 	var avail: float = size.x - gap - READING_MARGIN
 	if avail < 40.0:
 		return Rect2()

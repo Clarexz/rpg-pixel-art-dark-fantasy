@@ -88,6 +88,7 @@ func _run() -> void:
 	_check(absf(tb.total_time(&"rival") - 0.6) < 0.001 and absf(tb.total_time(&"player") - 0.75) < 0.001, "TurnBanner.total_time")
 	await _check_multiplier(ui, host)
 	await _check_banners(host)
+	await _check_posture(host)
 	await _check_end_screen(host)
 
 
@@ -1290,6 +1291,105 @@ func _check_multiplier(ui: DuelUI, host: Control) -> void:
 		ui.show_menu("fácil")
 		_check(ui.visible_badges().is_empty(), "%s: con x1 se ocultan" % tag)
 	ui.show_menu("difícil")
+
+
+## Barra de postura del rival, guardia rota y placa del turno bonus.
+func _check_posture(host: Control) -> void:
+	var ui: DuelUI = DuelUI.new()
+	host.add_child(ui)
+	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.show()
+	ui.set_stats(20, 30, 3, 4, 5, 8)
+	ui.set_rival("Carroñero", 30, 40)
+	await _wait(0.1)
+	var d: RivalDial = ui.rival_dial()
+	_check(not d.posture_visible(), "postura: no debería verse antes de posture_changed")
+	ui.posture_changed(55.0, 100.0)
+	_check(d.posture_visible() and is_equal_approx(d.posture_value(), 55.0) and is_equal_approx(d.posture_max(), 100.0), "postura: posture_changed no actualizó (%s/%s)" % [d.posture_value(), d.posture_max()])
+	ui.posture_changed(30.0, 100.0)
+	_check(is_equal_approx(d.posture_value(), 30.0) and d.posture_trail() > 30.0, "postura: al bajar debería haber estela (%s)" % d.posture_trail())
+	await _wait(0.9)
+	_check(is_equal_approx(d.posture_trail(), 30.0), "postura: la estela no se encogió (%s)" % d.posture_trail())
+	# La barra queda dentro de la pantalla y sin tapar el texto de piedra, en diestro y zurdo.
+	var bounds: Rect2 = Rect2(Vector2.ZERO, host.size)
+	for left: bool in [false, true]:
+		ui.left_handed = left
+		ui.apply_hand()
+		ui.say("Carroñero: \"Grr\"\n◆ Piedra: Carroñero: más débil que tú (85). Débil a Fuego.")
+		await _wait(0.05)
+		var tag: String = "zurdo" if left else "diestro"
+		var rr: Rect2 = d.reading_rect()
+		_check(rr.size != Vector2.ZERO, "postura %s: no hay lectura" % tag)
+		var outline: PackedVector2Array = d.posture_outline()
+		var inside: bool = true
+		var hits: bool = false
+		for p: Vector2 in outline:
+			if not bounds.grow(0.5).has_point(p):
+				inside = false
+			if rr.has_point(p):
+				hits = true
+		_check(inside, "postura %s: la barra se sale de la pantalla" % tag)
+		_check(not hits, "postura %s: la barra tapa el texto de piedra %s" % [tag, rr])
+		_check(d.bubble_top() > d.dial_radius() + 18.0, "postura %s: el globo no deja lugar a la barra" % tag)
+	ui.left_handed = false
+	ui.apply_hand()
+	# Guardia rota: barra en pedazos, franja y sacudida del dial.
+	ui.posture_break()
+	_check(d.posture_broken() and d.shard_count() >= 8 and d.shard_count() <= 10, "postura: la barra no quedó rota (%d pedazos)" % d.shard_count())
+	var gb: Control = ui.guard_banner()
+	_check(gb.visible and gb.call("running") and gb.call("text") == "¡GUARDIA ROTA!" and gb.call("sub_text") == "pierde su ronda · 2 turnos para ti", "postura: no salió la franja de guardia rota")
+	_check(gb.mouse_filter == Control.MOUSE_FILTER_IGNORE, "postura: la franja captura toques")
+	await _wait(0.1)
+	_check(ui.is_shaking() and d.position != Vector2.ZERO, "postura: no hubo sacudida")
+	await _wait(0.5)
+	_check(gb.get_global_rect().encloses(Rect2(Vector2.ZERO, host.size)), "postura: la franja no cubre la pantalla")
+	await _wait(0.6)
+	_check(not gb.visible, "postura: la franja no se fue a ~1 s")
+	_check(d.posture_broken() and d.posture_spread() > 0.99 and d.position == Vector2.ZERO, "postura: la barra debe seguir rota tras la franja")
+	# Con screen_shake apagado, la pantalla no se sacude (el dial sí).
+	ui.settings = ControlSettings.new()
+	ui.settings.screen_shake = false
+	ui.posture_break()
+	_check(not ui.is_shaking(), "postura: screen_shake apagado igual sacudió la pantalla")
+	ui.settings = null
+	# Turno bonus mientras la guardia sigue rota.
+	ui.set_multiplier(2.25)
+	ui.bonus_turn(1, 2)
+	var bp: Control = ui.bonus_plate()
+	_check(bp.visible and bp.call("is_shown") and bp.call("title_text") == "TURNO 1 DE 2" and bp.call("mult_text") == "ataque x2.25", "bonus: texto '%s' / '%s'" % [bp.call("title_text"), bp.call("mult_text")])
+	_check(bp.mouse_filter == Control.MOUSE_FILTER_IGNORE, "bonus: la placa captura toques")
+	await _wait(1.6)
+	_check(bp.visible and is_equal_approx(float(bp.call("current_scale")), 0.62), "bonus: la placa no quedó pequeña y fija (%s)" % bp.call("current_scale"))
+	ui.bonus_turn(2, 2)
+	_check(bp.call("title_text") == "TURNO 2 DE 2", "bonus: segundo turno '%s'" % bp.call("title_text"))
+	ui.set_multiplier(1.0)
+	_check(bp.call("mult_text") == "", "bonus: con x1 no debe haber línea de ataque")
+	ui.set_multiplier(3.0)
+	_check(bp.call("mult_text") == "ataque x3", "bonus: x3 '%s'" % bp.call("mult_text"))
+	# Se oculta al empezar la ronda del rival.
+	ui.show_grid(DuelUI.Rows.BOTH, false, false)
+	ui.round_start([&"strike", &"opening"])
+	_check(not bp.visible and bp.call("title_text") == "", "bonus: la placa sigue tras round_start")
+	# Si coincide con "TU TURNO", sale justo después.
+	ui.set_multiplier(1.5)
+	ui.show_menu()
+	_check(ui.turn_banner().visible, "bonus: no hay franja TU TURNO")
+	ui.bonus_turn(1, 2)
+	_check(bp.call("title_text") == "TURNO 1 DE 2" and not bp.call("is_shown"), "bonus: debería esperar a la franja de turno")
+	await _wait(0.9)
+	_check(bp.call("is_shown"), "bonus: no salió tras la franja de turno")
+	# El cartel final la quita.
+	ui.banner("¡VICTORIA!")
+	_check(not bp.visible, "bonus: la placa sigue con el cartel final")
+	ui.banner("")
+	# Recuperar restaura la barra.
+	ui.posture_recover()
+	_check(d.posture_recovering(), "postura: recover no empezó")
+	await _wait(0.6)
+	_check(not d.posture_broken() and not d.posture_recovering() and is_equal_approx(d.posture_value(), d.posture_max()) and is_equal_approx(d.posture_spread(), 0.0), "postura: recover no restauró la barra")
+	ui.posture_changed(100.0, 100.0)
+	_check(not d.posture_broken() and is_equal_approx(d.posture_value(), 100.0), "postura: posture_changed tras recuperar")
+	ui.queue_free()
 
 
 func _tap(pos: Vector2) -> void:
