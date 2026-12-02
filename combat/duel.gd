@@ -29,6 +29,11 @@ signal memory_saved(memory: RivalMemory)
 ## Cada beat de la fase de muestra (lo mismo que recibe la UI en round_show;
 ## sirve para las pruebas).
 signal round_shown(index: int, kind: StringName, side: int, feint: bool, seconds: float)
+## Empieza uno de tus turnos con la guardia del rival rota (index 1 o 2 de total).
+## Lo mismo que recibe la UI en bonus_turn; sirve para las pruebas.
+signal bonus_turn_started(index: int, total: int)
+## La guardia rota se recuperó (lo mismo que recibe la UI en posture_recover).
+signal guard_recovered
 
 const PLAYER_MAX_HP: int = 100
 const PA_MAX: int = 10
@@ -100,6 +105,26 @@ const ROUND_MULTS: Array[float] = [0.5, 0.75, 1.0, 1.5]
 const ROUND_MULT_PERFECT: float = 2.0
 ## Tope del multiplicador total de un hechizo (ritmo x ronda).
 const SPELL_MULT_CAP: float = 2.5
+## Postura del rival: lo que le quita cada cosa (ver _damage_posture).
+## Apertura acertada.
+const POSTURE_OPENING: float = 20.0
+## Bloqueo perfecto.
+const POSTURE_PERFECT: float = 12.0
+## Bloqueo normal.
+const POSTURE_BLOCK: float = 4.0
+## Cada golpe tuyo cuerpo a cuerpo.
+const POSTURE_HIT: float = 8.0
+## Trueno (si el aturdimiento hace efecto).
+const POSTURE_THUNDER: float = 25.0
+## Mientras el rival carga, todo daño de postura se multiplica por esto.
+const POSTURE_CHARGING_MULT: float = 2.0
+## Con la guardia rota, tus golpes y hechizos pegan x1.5 (con tope).
+const BREAK_MULT: float = 1.5
+const BREAK_MULT_CAP: float = 3.0
+## Cuánta postura tiene al empezar si le pegaste primero (fracción del máximo).
+const POSTURE_START_ADVANTAGE: float = 0.5
+## Turnos tuyos seguidos que dura la guardia rota.
+const BROKEN_TURNS: int = 2
 
 ## Las 4 casillas equipadas. song usa las casillas de la cuadrícula:
 ## 0 1 2 = fila de arriba (izq, centro, der), 3 4 5 = fila de abajo.
@@ -142,6 +167,13 @@ var stats: Dictionary = {}
 var last_move: EnemyMove
 ## true si el enemigo está cargando un golpe fuerte para su próximo turno.
 var charging: bool = false
+## Postura del rival (0 = guardia rota) y su máximo.
+var posture: float = 0.0
+var posture_max: float = 1.0
+## true mientras la guardia está rota: pierde sus rondas y tus golpes pegan más.
+var guard_broken: bool = false
+## Turnos tuyos que le quedan a la guardia rota.
+var broken_turns_left: int = 0
 ## Items que ganaste al vencer (nombres), para mostrar y para las pruebas.
 var loot_won: PackedStringArray = []
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -169,6 +201,7 @@ var _charge_at: int = -1
 var _aegis: bool = false
 var _enemy_stunned: bool = false
 var _token: int = 0
+var _player_turn_active: bool = false
 
 @onready var _ui: DuelUI = $SafeArea/DuelUI
 
@@ -226,7 +259,13 @@ func start(player: Player, enemy: Enemy, advantage: StringName, settings: Contro
 	_charge_move = null
 	_charge_at = -1
 	stats = {"perfect": 0, "blocked": 0, "hit": 0, "attacks": 0, "spells": 0, "feints_bitten": 0,
-			"openings_hit": 0, "openings_total": 0}
+			"openings_hit": 0, "openings_total": 0, "breaks": 0}
+	posture_max = float(enemy.data.posture_max)
+	posture = posture_max * POSTURE_START_ADVANTAGE if advantage == &"player" else posture_max
+	guard_broken = false
+	broken_turns_left = 0
+	_player_turn_active = false
+	_ui_call(&"posture_changed", [posture, posture_max])
 	_run(advantage)
 
 
@@ -246,9 +285,12 @@ func _run(advantage: StringName) -> void:
 		await _player_turn()
 		if _is_over():
 			break
-		if _enemy_stunned:
+		if guard_broken or _enemy_stunned:
+			# Una sola ronda perdida aunque se junten la guardia rota y el aturdimiento.
+			var broken: bool = guard_broken
 			_enemy_stunned = false
-			_ui.prompt("%s está aturdido y pierde su turno." % _enemy.display_name)
+			_ui.prompt(("%s tiene la guardia rota y pierde su turno." if broken
+					else "%s está aturdido y pierde su turno.") % _enemy.display_name)
 			await _wait(0.9)
 			continue
 		await _enemy_turn()
@@ -373,11 +415,68 @@ func _outro() -> void:
 # --- Tu turno ---------------------------------------------------------------
 
 func _player_turn() -> void:
-	_ui_call(&"set_multiplier", [round_multiplier])
+	_player_turn_active = true
+	_ui_call(&"set_multiplier", [_hit_mult()])
+	if guard_broken:
+		var index: int = BROKEN_TURNS - broken_turns_left + 1
+		_ui_call(&"bonus_turn", [index, BROKEN_TURNS])
+		bonus_turn_started.emit(index, BROKEN_TURNS)
 	await _player_actions()
+	_player_turn_active = false
 	# El multiplicador solo vale para este turno.
 	round_multiplier = 1.0
 	_ui_call(&"set_multiplier", [1.0])
+	if guard_broken and _enemy.hp > 0:
+		broken_turns_left -= 1
+		if broken_turns_left <= 0:
+			_recover_guard()
+
+
+## Multiplicador efectivo de tus golpes: el de la ronda, x BREAK_MULT con la guardia rota.
+func _hit_mult() -> float:
+	if guard_broken:
+		return minf(round_multiplier * BREAK_MULT, BREAK_MULT_CAP)
+	return round_multiplier
+
+
+## Quita postura al rival. Con la guardia rota no hace nada; si llega a 0, la rompe.
+func _damage_posture(amount: float) -> void:
+	if guard_broken:
+		return
+	posture = maxf(posture - amount * (POSTURE_CHARGING_MULT if charging else 1.0), 0.0)
+	_ui_call(&"posture_changed", [posture, posture_max])
+	if posture <= 0.0:
+		await _break_guard()
+
+
+func _break_guard() -> void:
+	posture = 0.0
+	guard_broken = true
+	broken_turns_left = BROKEN_TURNS
+	stats.breaks += 1
+	if charging:
+		_cancel_charge()
+	_ui_call(&"posture_changed", [posture, posture_max])
+	_ui_call(&"posture_break", [])
+	_ui.float_text("¡Guardia rota!", Color(1, 0.85, 0.3), 1)
+	_ui.prompt("¡Guardia rota!")
+	Sfx.play(&"perfect", 0.6)
+	_settings.pulse(3.0)
+	if _player_turn_active:
+		# Roto en tu turno: este turno cuenta como el primero de los dos.
+		_ui_call(&"set_multiplier", [_hit_mult()])
+		_ui_call(&"bonus_turn", [1, BROKEN_TURNS])
+		bonus_turn_started.emit(1, BROKEN_TURNS)
+	await _hitstop(0.1)
+
+
+func _recover_guard() -> void:
+	guard_broken = false
+	broken_turns_left = 0
+	posture = posture_max
+	_ui_call(&"posture_recover", [])
+	guard_recovered.emit()
+	_ui_call(&"posture_changed", [posture, posture_max])
 
 
 func _player_actions() -> void:
@@ -455,7 +554,7 @@ func _player_attack(side: int) -> void:
 	_player.swing(side)
 	Sfx.play(&"swing")
 	await _wait(0.08)
-	var damage: int = roundi(HIT_DAMAGE * round_multiplier)
+	var damage: int = roundi(HIT_DAMAGE * _hit_mult())
 	_enemy.hp -= damage
 	_enemy.hurt(side)
 	Sfx.play(&"hit")
@@ -463,6 +562,8 @@ func _player_attack(side: int) -> void:
 	_player.shake(0.03, 0.1)
 	_ui.float_text("-%d" % damage, Color.WHITE, side)
 	await _hitstop(0.07)
+	if _enemy.hp > 0:
+		await _damage_posture(POSTURE_HIT)
 	_refresh()
 	await _wait(0.18)
 
@@ -528,7 +629,10 @@ func _cast(index: int) -> bool:
 	var total_mult: float = mult
 	if spell.kind in [&"damage", &"stun"]:
 		# El multiplicador de la ronda se suma al del ritmo, con tope.
-		total_mult = minf(mult * round_multiplier, SPELL_MULT_CAP)
+		if guard_broken:
+			total_mult = minf(mult * round_multiplier * BREAK_MULT, BREAK_MULT_CAP)
+		else:
+			total_mult = minf(mult * round_multiplier, SPELL_MULT_CAP)
 	var power: int = int(int(spell.power) * total_mult)
 	var vs: float = _tactics.spell_multiplier(spell.name)
 	if spell.kind in [&"damage", &"stun"]:
@@ -559,6 +663,8 @@ func _cast(index: int) -> bool:
 			_enemy_stunned = true
 			_ui.flash(Color(1, 1, 0.6), 0.5)
 			_ui.float_text("Trueno -%d ¡aturdido!" % power, Color(1, 1, 0.6), 0)
+			if _enemy.hp > 0:
+				await _damage_posture(POSTURE_THUNDER)
 			if charging:
 				_cancel_charge()
 			await _hitstop(0.1)
@@ -657,6 +763,9 @@ func _flee() -> bool:
 
 func _enemy_turn() -> void:
 	_encounter.turns += 1
+	if not guard_broken:
+		posture = minf(posture + posture_max * _enemy.data.posture_regen, posture_max)
+		_ui_call(&"posture_changed", [posture, posture_max])
 	phase = &"rival"
 	var releasing: bool = charging
 	var beats: Array[Dictionary] = _build_round()
@@ -684,7 +793,8 @@ func _enemy_turn() -> void:
 			else:
 				points = await _strike(beat.move, int(beat.side), bool(beat.feint), int(beat.damage), i, int(beat.shown))
 			round_points.append(points)
-		if hp <= 0:
+		if hp <= 0 or guard_broken:
+			# Guardia rota a media ronda: se corta tras este beat.
 			break
 		if i < beats.size() - 1:
 			var same_combo: bool = int(beat.combo) != -1 and int(beats[i + 1].get("combo", -1)) == int(beat.combo)
@@ -697,7 +807,7 @@ func _enemy_turn() -> void:
 		percent = total / round_points.size()
 	last_round_percent = percent
 	var mult: float = multiplier_for(percent)
-	if hp > 0:
+	if hp > 0 and not guard_broken:
 		await _extra_strikes()
 	_aegis = false
 	telegraph_side = -1
@@ -845,7 +955,7 @@ func _pick_opening_side() -> int:
 ## No cuentan para el porcentaje de la ronda.
 func _extra_strikes() -> void:
 	for n: int in _tactics.extra_strikes:
-		if hp <= 0:
+		if hp <= 0 or guard_broken:
 			return
 		await _wait(0.4)
 		var quick: EnemyMove = EnemyMove.make(&"extra", "Golpe extra", EnemyMove.Kind.SIMPLE, EXTRA_STRIKE_DAMAGE)
@@ -940,9 +1050,11 @@ func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int, beat_ind
 		_ui.float_text("¡PERFECTO! +%d PA" % PERFECT_REFUND, Color(1, 0.85, 0.3), side)
 		_refresh()
 		await _hitstop(PERFECT_HITSTOP)
+		await _damage_posture(POSTURE_PERFECT)
 		return POINTS_PERFECT
 	var points: float = 0.0
-	if last_side == side:
+	var blocked: bool = last_side == side
+	if blocked:
 		points = POINTS_BLOCK
 		stats.blocked += 1
 		damage = ceili(damage * BLOCK_DAMAGE_MULT)
@@ -970,6 +1082,8 @@ func _strike(move: EnemyMove, side: int, feint: bool, base_damage: int, beat_ind
 		await _hitstop(0.08)
 	hp = maxi(hp - damage, 0)
 	_refresh()
+	if blocked:
+		await _damage_posture(POSTURE_BLOCK)
 	return points
 
 
@@ -1009,6 +1123,7 @@ func _opening(side: int, beat_index: int) -> float:
 		Sfx.play(&"block", 1.3)
 		_settings.pulse(1.5)
 		await _hitstop(OPENING_HITSTOP)
+		await _damage_posture(POSTURE_OPENING)
 	return POINTS_OPENING if hit else 0.0
 
 

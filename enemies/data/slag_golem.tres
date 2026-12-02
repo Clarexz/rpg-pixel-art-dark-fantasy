@@ -32,6 +32,7 @@ weakness = "Trueno"
 pattern = PackedStringArray("punetazo", "aplastar", "punetazo", "punetazo")
 pattern_low = PackedStringArray("aplastar", "punetazo")
 round_beats = 6
+posture_max = 120
 loot = {"eter": 0.4, "bomba": 0.4}
 pixel_size = 0.046
 duel_distance = 5.2

@@ -25,6 +25,11 @@ extends Resource
 @export var pattern_low: PackedStringArray = PackedStringArray()
 ## Cuántos beats (golpes + aperturas) tiene su ronda de ataque.
 @export var round_beats: int = 4
+## Postura: cuánto aguanta antes de que se le rompa la guardia. Sale solo de
+## sus propios datos (nada de otro rival ni datos compartidos la cambia).
+@export var posture_max: int = 60
+## Fracción de posture_max que recupera al empezar cada ronda suya.
+@export var posture_regen: float = 0.1
 
 @export_group("Botín")
 ## Items que puede soltar al vencerlo: id de item -> probabilidad (0..1).

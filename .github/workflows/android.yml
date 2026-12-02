@@ -124,6 +124,9 @@ jobs:
       - name: Prueba de la ronda del rival (beats, aperturas, multiplicador)
         run: timeout 300 $GODOT --headless --path . res://tools/tests/round_test.tscn
 
+      - name: Prueba de la postura del rival (guardia rota, turnos extra)
+        run: timeout 300 $GODOT --headless --path . res://tools/tests/posture_test.tscn
+
       - name: Prueba de mundo y zonas (cargar y cambiar de zona)
         run: timeout 300 $GODOT --headless --path . res://tools/tests/zone_test.tscn
 

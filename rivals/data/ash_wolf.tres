@@ -50,6 +50,7 @@ weakness = "Fuego"
 pattern = PackedStringArray("zarpazo", "amago", "dentellada", "zarpazo", "aullido")
 pattern_low = PackedStringArray("dentellada", "amago", "aullido")
 round_beats = 7
+posture_max = 100
 loot = {"pocion": 0.7, "bomba": 0.3}
 pixel_size = 0.044
 duel_distance = 4.4

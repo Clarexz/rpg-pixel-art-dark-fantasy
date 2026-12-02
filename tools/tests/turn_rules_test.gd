@@ -33,6 +33,9 @@ func _ready() -> void:
 	_ui = _duel.get_node("SafeArea/DuelUI")
 	await _frames(10)
 	_player.settings.haptics_enabled = false
+	# La postura no es lo que prueba este archivo: que no corte las rondas ni los turnos.
+	for e: Enemy in _world.zone.get_node("Enemies").get_children():
+		e.data.posture_max = 9999
 	_duel.rng.seed = 5
 	await _run()
 	if _failures.is_empty():

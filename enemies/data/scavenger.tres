@@ -41,6 +41,7 @@ weakness = "Fuego"
 pattern = PackedStringArray("tajo", "doble_tajo", "tajo", "doble_tajo")
 pattern_low = PackedStringArray("doble_tajo", "frenesi")
 round_beats = 4
+posture_max = 40
 loot = {"pocion": 0.5, "eter": 0.25}
 pixel_size = 0.036
 duel_distance = 3.6
