@@ -39,6 +39,27 @@ const GRAVITY: float = 18.0
 @export var walk_speed: float = 1.0
 ## Segundos para reaparecer después de vencerlo (prototipo).
 @export var respawn_time: float = 15.0
+@export_group("Peso")
+## A esta distancia (m) todavía se oye su paso; más lejos, silencio.
+@export var step_hear_radius: float = 12.0
+## Segundos que tarda el sprite en recuperarse del aplastón de un paso.
+@export var squash_time: float = 0.12
+## Partículas de polvo por paso.
+@export var dust_amount: int = 6
+## Segundos de vida del polvo.
+@export var dust_lifetime: float = 0.4
+## Duración (s) del temblor de cámara de un pisotón.
+@export var stomp_shake_time: float = 0.15
+## Vibración (multiplicador de Settings.pulse) de un pisotón pegado a ti.
+@export var stomp_pulse: float = 0.8
+## Qué tan rápido (por segundo) se apaga el rebote al detenerse.
+@export var bounce_fade: float = 8.0
+## Metros que sale empujado al recibir tu primer golpe.
+@export var knock_distance: float = 0.5
+## Segundos que dura ese empujón.
+@export var knock_time: float = 0.15
+## Segundos reales de hitstop (tiempo casi detenido) al recibir tu primer golpe.
+@export var hitstop_time: float = 0.06
 
 var state: State = State.PATROL
 var display_name: String = ""
@@ -58,6 +79,19 @@ var _pose_lock: float = 0.0
 var _charging: bool = false
 var _sprite_base: Vector3
 var _tween: Tween
+## Velocidad horizontal propia (rapidez y dirección), con inercia.
+var current_speed: float = 0.0
+var move_dir: Vector3 = Vector3.ZERO
+## Pasos dados (para las pruebas).
+var steps_taken: int = 0
+var _ref_speed: float = 1.0
+var _step_phase: float = 0.0
+var _last_pos: Vector3
+var _squash: float = 0.0
+var _bounce_amp: float = 0.0
+var _knock_left: float = 0.0
+var _knock_dir: Vector3 = Vector3.ZERO
+var _dust: CPUParticles3D
 
 @onready var _sprite: Sprite3D = $Sprite
 @onready var _guard: MeshInstance3D = $Guard
@@ -85,6 +119,8 @@ func _ready() -> void:
 	_guard.position.y = 24.0 * data.pixel_size
 	_guard.hide()
 	_label.text = ""
+	_last_pos = global_position
+	_make_dust()
 
 
 func is_rival() -> bool:
@@ -95,7 +131,12 @@ func _physics_process(delta: float) -> void:
 	_anim += delta
 	_pose_lock = maxf(_pose_lock - delta, 0.0)
 	if state == State.COMBAT or state == State.DEAD:
+		current_speed = 0.0
+		_last_pos = global_position
 		_idle_frame(delta)
+		return
+	if _knock_left > 0.0:
+		_knock_step(delta)
 		return
 	cooldown = maxf(cooldown - delta, 0.0)
 	var player: Node3D = get_tree().get_first_node_in_group("player") as Node3D
@@ -135,11 +176,128 @@ func _physics_process(delta: float) -> void:
 		_notice = maxf(_notice - delta * 2.0, 0.0)
 	_update_alarm()
 
-	velocity.x = move.x
-	velocity.z = move.z
+	_update_velocity(move, delta)
+	velocity.x = move_dir.x * current_speed
+	velocity.z = move_dir.z * current_speed
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 	move_and_slide()
-	_walk_frame(move.length() > 0.1)
+	_walk_frame(current_speed > 0.1)
+	_track_steps(delta, player)
+
+
+## Velocidad con inercia: la dirección gira hacia la deseada a lo más
+## turn_rate_deg por segundo, y la rapidez acelera en accel_time y frena en
+## la mitad de ese tiempo. La navegación solo dice a dónde quiere ir.
+func _update_velocity(move: Vector3, delta: float) -> void:
+	var want: float = move.length()
+	if want > 0.01:
+		_ref_speed = want
+		var want_dir: Vector3 = move / want
+		if current_speed < 0.05 or move_dir == Vector3.ZERO:
+			move_dir = want_dir
+		else:
+			var max_turn: float = deg_to_rad(data.turn_rate_deg) * delta
+			var angle: float = move_dir.signed_angle_to(want_dir, Vector3.UP)
+			move_dir = move_dir.rotated(Vector3.UP, clampf(angle, -max_turn, max_turn))
+	var accel: float = _ref_speed / maxf(data.accel_time, 0.001)
+	var rate: float = accel if want > current_speed else accel * 2.0
+	current_speed = move_toward(current_speed, want, rate * delta)
+
+
+## Cuenta pasos por distancia recorrida; en cada paso entero: aplastón,
+## polvo, sonido y pisotón. También anima el rebote del sprite.
+func _track_steps(delta: float, player: Node3D) -> void:
+	var moved: Vector3 = global_position - _last_pos
+	moved.y = 0.0
+	_last_pos = global_position
+	var walking: bool = current_speed > 0.1
+	if walking:
+		var before: int = int(floor(_step_phase))
+		_step_phase += moved.length() * data.steps_per_meter
+		if int(floor(_step_phase)) > before:
+			_on_step(player)
+	_bounce_amp = 1.0 if walking else maxf(_bounce_amp - bounce_fade * delta, 0.0)
+	_squash = maxf(_squash - delta / maxf(squash_time, 0.001), 0.0)
+	# Rebote y aplastón solo fuera del duelo y sin tween de pose activo.
+	if _pose_lock > 0.0 or (_tween != null and _tween.is_valid() and _tween.is_running()):
+		return
+	var bounce: float = absf(sin(PI * _step_phase)) * data.step_bounce * _bounce_amp
+	_sprite.position = _sprite_base + Vector3(0.0, bounce, 0.0)
+	var squash: float = data.step_squash * _squash
+	_sprite.scale = Vector3(1.0 + squash, 1.0 - squash, 1.0)
+
+
+func _on_step(player: Node3D) -> void:
+	steps_taken += 1
+	_squash = 1.0
+	if _dust != null:
+		_dust.restart()
+	var dist: float = INF
+	if player != null:
+		dist = Vector2(player.global_position.x - global_position.x,
+				player.global_position.z - global_position.z).length()
+	# Sfx no es 3D: el volumen baja con la distancia (0 dB pegado, silencio lejos).
+	if dist < step_hear_radius:
+		var volume: float = maxf(linear_to_db(1.0 - dist / step_hear_radius), -40.0)
+		Sfx.play(&"step", data.step_pitch * randf_range(0.95, 1.05), volume)
+	if data.stomp_radius > 0.0 and dist < data.stomp_radius:
+		var p: Player = player as Player
+		if p != null and p.settings != null and p.settings.screen_shake:
+			var near: float = 1.0 - dist / data.stomp_radius
+			p.shake(data.stomp_shake * near, stomp_shake_time)
+			p.settings.pulse(stomp_pulse * near)
+
+
+## Una sola ráfaga de polvo ceniza por enemigo, reutilizada con restart().
+func _make_dust() -> void:
+	_dust = CPUParticles3D.new()
+	_dust.emitting = false
+	_dust.one_shot = true
+	_dust.amount = dust_amount
+	_dust.lifetime = dust_lifetime
+	_dust.explosiveness = 1.0
+	_dust.local_coords = false
+	_dust.direction = Vector3.UP
+	_dust.spread = 70.0
+	_dust.initial_velocity_min = 0.5
+	_dust.initial_velocity_max = 1.1
+	_dust.gravity = Vector3(0.0, -1.5, 0.0)
+	_dust.position = Vector3(0.0, 0.05, 0.0)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.vertex_color_use_as_albedo = true
+	var quad: QuadMesh = QuadMesh.new()
+	quad.size = Vector2(0.14, 0.14)
+	quad.material = mat
+	_dust.mesh = quad
+	var fade: Gradient = Gradient.new()
+	fade.set_color(0, Color(0.6, 0.55, 0.5, 0.8))  # gris cálido, ceniza
+	fade.set_color(1, Color(0.6, 0.55, 0.5, 0.0))
+	_dust.color_ramp = fade
+	add_child(_dust)
+
+
+## Empujón de primer golpe: avanza knock_distance en knock_time y luego
+## empieza el duelo.
+func _knock_step(delta: float) -> void:
+	_knock_left -= delta
+	velocity.x = _knock_dir.x * knock_distance / knock_time
+	velocity.z = _knock_dir.z * knock_distance / knock_time
+	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+	move_and_slide()
+	_last_pos = global_position
+	if _knock_left <= 0.0:
+		_knock_left = 0.0
+		velocity = Vector3.ZERO
+		engaged.emit(self, &"player")
+
+
+func _hitstop() -> void:
+	Engine.time_scale = 0.05
+	await get_tree().create_timer(hitstop_time, false, false, true).timeout
+	Engine.time_scale = 1.0
 
 
 func _patrol(delta: float) -> Vector3:
@@ -208,11 +366,19 @@ func closeness_to(point: Vector3) -> float:
 
 
 ## Golpe en exploración (lo llama Player.attack): ¡primer golpe!
-func take_hit(_push_dir: Vector3) -> void:
-	if state == State.COMBAT or state == State.DEAD or cooldown > 0.0:
+func take_hit(push_dir: Vector3) -> void:
+	if state == State.COMBAT or state == State.DEAD or cooldown > 0.0 or _knock_left > 0.0:
 		return
 	_notice = 0.0
-	engaged.emit(self, &"player")
+	var flat: Vector3 = Vector3(push_dir.x, 0.0, push_dir.z)
+	_knock_dir = flat.normalized() if flat.length() > 0.001 else Vector3.ZERO
+	_knock_left = knock_time
+	current_speed = 0.0
+	_label.text = ""
+	_reset_pose()
+	_pose(F_HURT, knock_time + 0.05)
+	_flash(Color(3, 3, 3), 0.2)
+	_hitstop()
 
 
 # --- Animaciones del duelo ------------------------------------------------
@@ -224,6 +390,8 @@ func enter_duel(spot: Vector3, look_at_point: Vector3) -> void:
 	_label.text = ""
 	_sprite.modulate = Color.WHITE
 	velocity = Vector3.ZERO
+	current_speed = 0.0
+	_knock_left = 0.0
 	global_position = spot
 	var look: Vector3 = Vector3(look_at_point.x, spot.y, look_at_point.z)
 	if spot.distance_to(look) > 0.01:
@@ -234,6 +402,8 @@ func leave_duel(result: StringName) -> void:
 	_charging = false
 	_reset_pose()
 	global_transform = _home
+	_last_pos = global_position
+	current_speed = 0.0
 	_target = _home.origin
 	match result:
 		&"win":

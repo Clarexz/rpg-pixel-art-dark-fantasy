@@ -1,38 +1,44 @@
 class_name SongDisplay
 extends Control
-## Muestra la "canción" de un hechizo como una fila de mini-cuadrículas 2x3,
-## cada una con la casilla que toca iluminada (como las partituras de la
-## ocarina). Las notas ya tocadas se ponen verdes.
-## Sin pistas (hints = false) solo se ven casillas vacías: tienes que recordarla.
+## Muestra la "canción" de un hechizo como una fila de runas sobre fichas de
+## piedra (las mismas runas de las celdas del arco). Las notas ya tocadas se
+## ponen verdes, la siguiente va en dorado y las pendientes en blanco tenue.
+## Sin pistas (hints = false) las pendientes son fichas vacías: tienes que
+## recordarla; las ya tocadas sí muestran su runa.
 
 var song: Array = []
 var done: int = 0
 var hints: bool = true
 
-const CELL: float = 26.0
-const CELL_GAP: float = 4.0
-const NOTE_GAP: float = 34.0
+const TILE: float = 60.0
+const TILE_GAP: float = 10.0
+const RUNE_SIZE: float = 34.0
+const GOLD: Color = Color(1.0, 0.85, 0.3)
+const GREEN: Color = Color(0.4, 1.0, 0.5)
+
+
+## Ancho de la fila para una canción de `n` notas.
+static func row_width(n: int) -> float:
+	return n * TILE + maxi(n - 1, 0) * TILE_GAP
 
 
 func _draw() -> void:
 	if song.is_empty():
 		return
-	var note_w: float = CELL * 3.0 + CELL_GAP * 2.0
-	var note_h: float = CELL * 2.0 + CELL_GAP
-	var total: float = song.size() * note_w + (song.size() - 1) * NOTE_GAP
-	var start: Vector2 = Vector2((size.x - total) * 0.5, (size.y - note_h) * 0.5)
-	draw_rect(Rect2(start - Vector2(14, 10), Vector2(total + 28, note_h + 20)), Color(0, 0, 0, 0.5))
+	var x0: float = (size.x - row_width(song.size())) * 0.5
+	var y0: float = (size.y - TILE) * 0.5
 	for i: int in song.size():
-		var origin: Vector2 = start + Vector2(i * (note_w + NOTE_GAP), 0)
-		var target: int = song[i]
-		for cell: int in 6:
-			var pos: Vector2 = origin + Vector2((cell % 3) * (CELL + CELL_GAP), floorf(cell / 3.0) * (CELL + CELL_GAP))
-			var color: Color = Color(1, 1, 1, 0.15)
-			if cell == target and (hints or i < done):
-				if i < done:
-					color = Color(0.4, 1.0, 0.5)
-				elif i == done:
-					color = Color(1.0, 0.85, 0.3)
-				else:
-					color = Color(1, 1, 1, 0.75)
-			draw_rect(Rect2(pos, Vector2(CELL, CELL)), color)
+		var rect: Rect2 = Rect2(x0 + i * (TILE + TILE_GAP), y0, TILE, TILE)
+		var next: bool = i == done and hints
+		draw_rect(rect, CombatStyle.RUNE_STONE)
+		draw_rect(rect, GOLD if next else CombatStyle.OUTLINE, false, 4.0 if next else 3.0)
+		var color: Color
+		if i < done:
+			color = GREEN
+		elif not hints:
+			continue
+		elif i == done:
+			color = GOLD
+		else:
+			color = Color(1, 1, 1, 0.5)
+		CombatStyle.draw_rune(self, int(song[i]), rect.get_center(), RUNE_SIZE, color)

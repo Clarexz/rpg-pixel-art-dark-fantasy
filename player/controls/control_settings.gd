@@ -20,6 +20,8 @@ const MODE_TWIN: int = 2  ## Dos pulgares, como v0.1.0.
 ## Multiplicador del eje vertical (mirar arriba/abajo suele querer menos).
 @export_range(0.2, 2.0, 0.05) var vertical_ratio: float = 0.8
 @export var invert_y: bool = false
+## Balanceo de la cámara al caminar, inclinación al girar y hundimiento al aterrizar.
+@export var head_bob: bool = true
 ## Campo de visión vertical de la cámara, en grados.
 @export_range(60.0, 110.0, 1.0) var fov: float = 80.0
 
@@ -41,9 +43,14 @@ const MODE_TWIN: int = 2  ## Dos pulgares, como v0.1.0.
 ## Grados por segundo que giras con el stick de una mano empujado al lado.
 @export_range(60.0, 300.0, 5.0) var tank_turn_speed: float = 140.0
 
+## Escala de todo el grupo de una mano: stick, botones y separaciones.
+@export_range(0.7, 1.4, 0.05) var controls_scale: float = 1.0
+
 @export_group("Combate")
 ## Mostrar qué botones tocar en las canciones de los hechizos (modo aprendizaje).
 @export var show_song_hints: bool = true
+## Sacudir la pantalla cuando golpeas al rival o te golpean.
+@export var screen_shake: bool = true
 
 @export_group("Vibración")
 @export var haptics_enabled: bool = true

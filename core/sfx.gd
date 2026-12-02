@@ -37,6 +37,7 @@ func _ready() -> void:
 	_streams[&"fizzle"] = _make(0.35, _fizzle)
 	_streams[&"engage"] = _make(0.5, _engage)
 	_streams[&"stone"] = _make(0.12, _tone.bind(70.0, 0.12))
+	_streams[&"step"] = _make(0.08, _step)
 	_streams[&"spell"] = _make(0.6, _spell)
 	for hz: float in NOTE_HZ:
 		_notes.append(_make(0.32, _note.bind(hz)))
@@ -101,6 +102,12 @@ func _hurt(t: float) -> float:
 
 func _swing(t: float) -> float:
 	return randf_range(-1, 1) * sin(PI * t / 0.14) * 0.35
+
+
+func _step(t: float) -> float:
+	# Golpe sordo: tono grave que cae de ~110 a ~70 Hz y un poco de ruido.
+	var thump: float = sin(TAU * lerpf(110.0, 70.0, t / 0.08) * t) * exp(-t * 40.0)
+	return (thump + randf_range(-1, 1) * exp(-t * 90.0) * 0.25) * 0.8
 
 
 func _tone(t: float, hz: float, duration: float) -> float:

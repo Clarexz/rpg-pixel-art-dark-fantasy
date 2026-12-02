@@ -33,6 +33,9 @@ func _ready() -> void:
 	_ui = _duel.get_node("SafeArea/DuelUI")
 	await _frames(10)
 	_player.settings.haptics_enabled = false
+	# La postura no es lo que prueba este archivo: que no corte las rondas ni los turnos.
+	for e: Enemy in _world.zone.get_node("Enemies").get_children():
+		e.data.posture_max = 9999
 	_player.settings.move_mode = ControlSettings.MODE_TANK
 	_world.apply_mode()
 	_duel.rng.seed = 7
@@ -48,7 +51,8 @@ func _ready() -> void:
 
 func _run() -> void:
 	var rect: Rect2 = _one.get_global_rect()
-	var thumb: Vector2 = Vector2(rect.get_center().x, rect.end.y - 200)
+	# El stick es fijo: se toca en su centro de reposo.
+	var thumb: Vector2 = _one._anchor
 
 	# 1) Stick de tanque: arriba avanza, a la derecha gira (sin caminar de lado).
 	print("Paso 1: Stick de tanque: arriba avanza, a la derecha gira (sin caminar de lado).")
@@ -107,16 +111,16 @@ func _run() -> void:
 
 	# 4) Cuerpo a cuerpo: dos golpes y terminar turno.
 	print("Paso 4: Cuerpo a cuerpo: dos golpes y terminar turno.")
-	await _tap(_ui.button_for(&"menu", 0))
+	await _tap(_ui.menu_point(0))
 	await _until(func() -> bool: return _duel.phase == &"melee", 2.0)
 	var pa_before: int = _duel.pa
 	var rival_before: int = _rival.hp
 	for side: int in [3, 5]:
-		await _tap(_ui.button_for(&"cell", side))
+		await _tap(_ui.point_for(&"cell", side))
 		await _until(func() -> bool: return _duel.phase == &"melee", 3.0)
 	_check(_duel.pa == pa_before - 2 * Duel.ATTACK_COST, "los golpes no gastaron PA (%d -> %d)" % [pa_before, _duel.pa])
 	_check(_rival.hp < rival_before, "los golpes no le bajaron vida al lobo")
-	await _tap(_ui.button_for(&"end", 0))
+	await _tap(_ui.point_for(&"end", 0))
 
 	# 5) Turno del rival: bloquear justo antes del impacto = perfecto.
 	print("Paso 5: Turno del rival: bloquear justo antes del impacto = perfecto.")
@@ -126,15 +130,17 @@ func _run() -> void:
 	# 6) Hechizo Fuego: tocar su canción con ritmo parejo.
 	print("Paso 6: Hechizo Fuego: tocar su canción con ritmo parejo.")
 	await _until(func() -> bool: return _duel.phase == &"menu", 8.0)
-	await _tap(_ui.button_for(&"menu", 1))
+	await _tap(_ui.menu_point(1))
 	await _until(func() -> bool: return _duel.phase == &"spell_pick", 2.0)
 	var pm_before: int = _duel.pm
+	# La ronda perfecta del paso 5 duplica el Fuego: que no venza al lobo aquí.
+	_rival.hp = _rival.max_hp
 	rival_before = _rival.hp
-	await _tap(_ui.button_for(&"spell", 0))
+	await _tap(_ui.point_for(&"spell", 0))
 	for note: int in Duel.SPELLS[0].song:
 		await _until(func() -> bool: return _duel.phase == &"song", 2.0)
 		await _seconds(0.15)
-		await _tap(_ui.button_for(&"cell", note))
+		await _tap(_ui.point_for(&"cell", note))
 	await _seconds(0.5)
 	_check(_duel.pm == pm_before - int(Duel.SPELLS[0].cost), "el hechizo no gastó PM")
 	_check(rival_before - _rival.hp >= int(Duel.SPELLS[0].power), "el hechizo no hizo su daño (%d)" % (rival_before - _rival.hp))
@@ -148,9 +154,9 @@ func _run() -> void:
 		await _until(func() -> bool: return _duel.phase == &"menu" or not _duel.is_active(), 10.0)
 		if not _duel.is_active() or _duel.result == &"fled":
 			break
-		await _tap(_ui.button_for(&"menu", 3))
-		await _until(func() -> bool: return _duel.phase in [&"rival", &"block", &"outro", &"idle"], 3.0)
-		if _duel.phase in [&"rival", &"block"]:
+		await _tap(_ui.menu_point(3))
+		await _until(func() -> bool: return _duel.phase in [&"rival", &"round_show", &"block", &"outro", &"idle"], 3.0)
+		if _duel.phase in [&"rival", &"round_show", &"block"]:
 			await _block_rival_turn(true)
 	await _until(func() -> bool: return not _duel.is_active(), 6.0)
 	_check(_duel.result == &"fled", "no se pudo huir (%s)" % _duel.result)
@@ -173,34 +179,43 @@ func _run() -> void:
 	for i: int in 200:
 		guards[_duel._pick_guard()] += 1
 	_check(guards[0] > 120, "el lobo no cubre tu lado favorito tras 3 duelos (%s)" % str(guards))
+	# Y sus aperturas evitan ese lado (rara vez te deja abierto donde más pegas).
+	var opening_sides: Array[int] = [0, 0, 0]
+	for i: int in 200:
+		opening_sides[_duel._pick_opening_side()] += 1
+	_check(opening_sides[0] < 45 and opening_sides[1] > opening_sides[0] and opening_sides[2] > opening_sides[0],
+			"las aperturas del lobo no evitan tu lado favorito (%s)" % str(opening_sides))
 	hello = RivalDialogue.greeting(_rival.data, memory, _duel._tactics)
 	_check(hello.contains("la izquierda"), "el saludo no menciona tu lado favorito: %s" % hello)
 
 
-## Durante el turno del rival: bloquear cada golpe en el momento perfecto
-## (perfect = true) o no tocar nada.
+## Durante la ronda del rival: bloquear cada golpe en el momento perfecto y
+## golpear cada apertura a tiempo (perfect = true) o no tocar nada.
 func _block_rival_turn(perfect: bool) -> void:
-	await _until(func() -> bool: return _duel.phase == &"block", 5.0)
-	while _duel.phase in [&"rival", &"block", &"busy"]:
-		if _duel.phase == &"block" and perfect:
+	# La fase de muestra (round_show) no se toca: solo se espera.
+	await _until(func() -> bool: return _duel.phase == &"block", 8.0)
+	while _duel.phase in [&"rival", &"round_show", &"block", &"opening", &"busy"]:
+		if perfect and _duel.phase in [&"block", &"opening"]:
+			var in_block: bool = _duel.phase == &"block"
 			var side: int = _duel.telegraph_side
 			var wait: float = _duel.impact_at - 0.1 - Time.get_ticks_usec() / 1_000_000.0
 			if wait > 0.0:
 				await _seconds(wait)
-			await _tap(_ui.button_for(&"cell", side), 0.0)
-			await _until(func() -> bool: return _duel.phase != &"block", 2.0)
+			# Los golpes se bloquean arriba (celdas 0-2); las aperturas, abajo (3-5).
+			await _tap(_ui.point_for(&"cell", side if in_block else side + 3), 0.0)
+			await _until(func() -> bool: return _duel.phase != (&"block" if in_block else &"opening"), 2.0)
 		await _frames(1)
 
 
 ## Toque real en el centro de un botón (pasa por el sistema de input).
-func _tap(button: Button, delay: float = 0.2) -> void:
-	if button == null:
+func _tap(target: Variant, delay: float = 0.2) -> void:
+	if target == null:
 		_failures.append("no se encontró un botón del duelo")
 		return
 	# Esperar el candado de DuelUI.SWAP_LOCK_MS (como un humano real).
 	if delay > 0.0:
 		await _seconds(delay)
-	var c: Vector2 = button.get_global_rect().get_center()
+	var c: Vector2 = _point_of(target)
 	_touch(0, c, true)
 	await _frames(1)
 	_touch(0, c, false)
@@ -245,3 +260,10 @@ func _until(condition: Callable, timeout: float) -> void:
 	var end: float = Time.get_ticks_msec() + timeout * 1000.0
 	while not condition.call() and Time.get_ticks_msec() < end:
 		await get_tree().process_frame
+
+
+## Punto global a tocar: un Vector2 tal cual, o el centro de un botón.
+func _point_of(target: Variant) -> Vector2:
+	if target is Vector2:
+		return target
+	return (target as Control).get_global_rect().get_center()

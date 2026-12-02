@@ -10,7 +10,7 @@ id = &"punetazo"
 display_name = "Puñetazo"
 kind = 0
 hits = 1
-damage = 14
+damage = 18
 windup = Vector2(0.9, 1.4)
 
 [sub_resource type="Resource" id="m2"]
@@ -19,22 +19,32 @@ id = &"aplastar"
 display_name = "Aplastar"
 kind = 3
 hits = 1
-damage = 32
+damage = 42
 windup = Vector2(1.0, 1.3)
 
 [resource]
 script = ExtResource("1")
 id = &"slag_golem"
 display_name = "Gólem de escoria"
-max_hp = 110
+max_hp = 80
 power = 120
 weakness = "Trueno"
 pattern = PackedStringArray("punetazo", "aplastar", "punetazo", "punetazo")
 pattern_low = PackedStringArray("aplastar", "punetazo")
+round_beats = 6
+posture_max = 120
 loot = {"eter": 0.4, "bomba": 0.4}
 pixel_size = 0.046
 duel_distance = 5.2
 chase_speed = 1.8
+accel_time = 0.7
+turn_rate_deg = 110.0
+steps_per_meter = 0.7
+step_bounce = 0.07
+step_squash = 0.08
+step_pitch = 0.6
+stomp_radius = 7.0
+stomp_shake = 0.05
 line_first_meet = "El gólem cruje. Sus grietas brillan como brasas."
 line_defeated = "El gólem se desmorona en piedras tibias."
 moves = Array[ExtResource("2")]([SubResource("m1"), SubResource("m2")])
