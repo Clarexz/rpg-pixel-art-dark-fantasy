@@ -8,7 +8,7 @@ extends Node
 ## multiplicador vuelve a 1.0 al terminar tu turno, g) gólem: la carga pone el marcador
 ## &"charge" (no puntúa) y el resto de la ronda son aperturas; la ronda siguiente
 ## abre con &"charged", h) fase de muestra (round_show): un aviso por beat con
-## lo mismo que luego se ejecuta, show_beat = min(0.45, 2.4/N), los toques de la
+## lo mismo que luego se ejecuta, show_beat = min(0.75, 5.25/N), los toques de la
 ## muestra no hacen nada, el % excluye el marcador y las fintas muestran el lado falso.
 ## Los toques se mandan emitiendo la señal de la UI. Corre en CI con:
 ## godot --headless --path . res://tools/tests/round_test.tscn
@@ -202,7 +202,7 @@ func _run() -> void:
 	await _until(func() -> bool: return not _duel.is_active(), 15.0)
 
 	# h) Lobo: 7 beats y una finta: lo mostrado es lo falso y es lo que pasa.
-	print("Paso 10: lobo: la muestra enseña el lado falso de la finta (feint = true) y show_beat = 2.4/7.")
+	print("Paso 10: lobo: la muestra enseña el lado falso de la finta (feint = true) y show_beat = 0.75 con 7 beats.")
 	var wolf: Enemy = _world.zone.get_node("Enemies/AshWolf")
 	_enemy = wolf
 	_player.global_position = wolf.global_position + Vector3(0, 0, 2.0)
@@ -214,7 +214,7 @@ func _run() -> void:
 	var done3: Array = await _watch_round(false)
 	var n3: int = _duel.round_kinds.size()
 	_check(n3 == 7, "la ronda del lobo debía tener 7 beats (%d)" % n3)
-	_check(is_equal_approx(_duel.show_beat, 2.4 / 7.0) and _duel.show_beat < Duel.SHOW_BEAT_MAX, "show_beat con 7 beats debía ser ~0.343 (%.3f)" % _duel.show_beat)
+	_check(is_equal_approx(_duel.show_beat, Duel.SHOW_BEAT_MAX), "show_beat con 7 beats debía ser 0.75 (%.3f)" % _duel.show_beat)
 	var feints: int = 0
 	for e: Array in _shown:
 		if e[3]:
