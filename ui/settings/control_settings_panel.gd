@@ -7,8 +7,8 @@ extends PanelContainer
 ## escena. Analogía web: hacer `ROWS.map(row => <Slider {...row} />)`.
 
 signal closed
-## Pide cambiar entre la zona principal y el campo de pruebas.
-signal zone_switch_requested
+## Pide ir a una zona (ruta de su escena).
+signal zone_switch_requested(path: String)
 
 ## [propiedad del Resource, texto, mínimo, máximo, paso]. Sin mínimo = checkbox.
 ## [propiedad, texto, [opciones]] = lista desplegable.
@@ -31,6 +31,8 @@ const ROWS: Array = [
 var settings: ControlSettings
 ## Id de la zona cargada (lo pone World al abrir el panel).
 var current_zone: StringName = &""
+## Zonas a las que se puede ir: [{id, name, path}] (lo pone World).
+var zone_options: Array = []
 
 @onready var _rows: VBoxContainer = %Rows
 @onready var _close_button: Button = %CloseButton
@@ -110,21 +112,23 @@ func _build_rows() -> void:
 	_build_graphics_rows()
 
 
-## Sección "Zona": ir al campo de pruebas (nivel gris) y volver.
+## Sección "Zona": un botón por zona; el de la zona actual queda apagado.
 func _build_zone_rows() -> void:
 	var header: Label = Label.new()
 	header.text = "— Zona —"
 	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_rows.add_child(header)
-	var go: Button = Button.new()
-	go.name = "ZoneSwitchButton"
-	go.text = "Volver a la Hondonada de ceniza" if current_zone == &"greybox" \
-			else "Ir al campo de pruebas (nivel gris)"
-	go.custom_minimum_size.y = 80
-	go.pressed.connect(func() -> void:
-		close()
-		zone_switch_requested.emit())
-	_rows.add_child(go)
+	for option: Dictionary in zone_options:
+		var go: Button = Button.new()
+		go.name = "ZoneButton_%s" % option["id"]
+		go.text = option["name"]
+		go.disabled = option["id"] == current_zone
+		go.custom_minimum_size.y = 80
+		var path: String = option["path"]
+		go.pressed.connect(func() -> void:
+			close()
+			zone_switch_requested.emit(path))
+		_rows.add_child(go)
 
 
 ## Sección "Gráficos y rendimiento". Estos ajustes viven en el autoload

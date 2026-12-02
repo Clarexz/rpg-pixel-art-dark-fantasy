@@ -163,8 +163,10 @@ func _test_hondonada() -> void:
 	var panel: ControlSettingsPanel = world.get_node("HUD/SettingsPanel")
 	world._open_settings()
 	await _frames(2)
-	var button: Button = panel.find_child("ZoneSwitchButton", true, false) as Button
+	var button: Button = panel.find_child("ZoneButton_greybox", true, false) as Button
 	_check(button != null and "pruebas" in button.text, "no está el botón para ir al campo de pruebas")
+	var current: Button = panel.find_child("ZoneButton_hondonada", true, false) as Button
+	_check(current != null and current.disabled, "el botón de la zona actual debería estar apagado")
 	if button:
 		button.pressed.emit()
 	await _frames(3)
@@ -172,8 +174,8 @@ func _test_hondonada() -> void:
 	_check(not get_tree().paused, "el juego quedó en pausa al cambiar de zona")
 	world._open_settings()
 	await _frames(2)
-	button = panel.find_child("ZoneSwitchButton", true, false) as Button
-	_check(button != null and "Hondonada" in button.text, "no está el botón para volver a la Hondonada")
+	button = panel.find_child("ZoneButton_hondonada", true, false) as Button
+	_check(button != null and "Hondonada" in button.text and not button.disabled, "no está el botón para volver a la Hondonada")
 	if button:
 		button.pressed.emit()
 	await _frames(3)

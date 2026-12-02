@@ -10,3 +10,7 @@ extends Resource
 @export var id: StringName = &""
 ## Nombre que ve el jugador.
 @export var display_name: String = ""
+## Paleta de la zona (post-proceso): imagen de 1024x32 con una tabla de
+## colores (ver tools/art/build_palette_lut.gd). null = sin paleta, la zona se
+## ve con los colores que salen del 3D.
+@export var palette_lut: Texture2D

@@ -109,6 +109,9 @@ jobs:
       - name: Prueba de mundo y zonas (cargar y cambiar de zona)
         run: timeout 300 $GODOT --headless --path . res://tools/tests/zone_test.tscn
 
+      - name: Prueba del paisaje (terreno con relieve, enemigos y paleta por zona)
+        run: timeout 300 $GODOT --headless --path . res://tools/tests/landscape_test.tscn
+
       - name: ¿Qué se publica? (oficial, build de prueba o nada)
         id: mode
         env:

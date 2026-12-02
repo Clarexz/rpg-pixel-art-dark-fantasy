@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="ZoneData" format=3]
+
+[ext_resource type="Script" path="res://world/zones/zone_data.gd" id="1_zd"]
+[ext_resource type="Texture2D" path="res://world/zones/paisaje/paisaje_palette_lut.png" id="2_lut"]
+
+[resource]
+script = ExtResource("1_zd")
+id = &"paisaje"
+display_name = "Prueba de paisaje"
+palette_lut = ExtResource("2_lut")

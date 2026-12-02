@@ -1,0 +1,44 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://world/zones/zone.gd" id="1_zone"]
+[ext_resource type="Script" path="res://world/zones/paisaje/paisaje_builder.gd" id="2_builder"]
+[ext_resource type="Resource" path="res://world/zones/paisaje/paisaje_zone.tres" id="3_data"]
+[ext_resource type="PackedScene" path="res://enemies/enemy.tscn" id="4_enemy"]
+[ext_resource type="Resource" path="res://enemies/data/scavenger.tres" id="5_scav"]
+[ext_resource type="Resource" path="res://enemies/data/slag_golem.tres" id="6_golem"]
+
+[node name="Paisaje" type="Node3D"]
+script = ExtResource("1_zone")
+data = ExtResource("3_data")
+
+[node name="Builder" type="Node3D" parent="."]
+script = ExtResource("2_builder")
+
+[node name="PlayerStart" type="Marker3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.16126, 20.77, -22)
+
+[node name="Enemies" type="Node3D" parent="."]
+
+[node name="Scavenger1" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -16.99195, 9.25, -60)
+data = ExtResource("5_scav")
+
+[node name="SlagGolem1" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.61747, -1.38, -90)
+data = ExtResource("6_golem")
+patrol_radius = 2.0
+walk_speed = 0.6
+
+[node name="Scavenger2" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.82709, -3.85, -110)
+data = ExtResource("5_scav")
+
+[node name="Scavenger3" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 24.96092, -6.85, -190)
+data = ExtResource("5_scav")
+
+[node name="SlagGolem2" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6.19307, -4.12, -205)
+data = ExtResource("6_golem")
+patrol_radius = 2.0
+walk_speed = 0.6

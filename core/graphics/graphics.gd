@@ -18,6 +18,7 @@ signal changed
 const RENDERER_OVERRIDE_PATH: String = "user://renderer_override.cfg"
 const RESUME_PATH: String = "user://benchmark_resume"
 const BENCHMARK_SCENE: String = "res://world/benchmark/benchmark.tscn"
+const PALETTE_SHADER: Shader = preload("res://core/graphics/palette_lut.gdshader")
 const RENDERER_NAMES: Dictionary = {
 	"mobile": "Mobile (Vulkan)",
 	"gl_compatibility": "Compatibility (OpenGL)",
@@ -29,6 +30,9 @@ var _sub: SubViewport
 var _cam: Camera3D
 var _rect: TextureRect
 var _factor: int = 1
+## Paleta de la zona actual (null = ninguna). Ver set_palette_lut().
+var _palette_lut: Texture2D
+var _palette_material: ShaderMaterial
 
 
 func _ready() -> void:
@@ -87,6 +91,7 @@ func apply() -> void:
 		_rect.position = Vector2.ZERO
 		_rect.size = Vector2(_sub.size * _factor) / ui_scale
 	_mirror_camera()
+	_apply_palette()
 	changed.emit()
 
 
@@ -112,6 +117,30 @@ func _mirror_camera() -> void:
 	_cam.cull_mask = src.cull_mask
 	_cam.environment = src.environment
 	_cam.attributes = src.attributes
+
+
+## Pone (o quita, con null) la paleta de la zona: un post-proceso que cambia
+## cada color de la imagen chiquita por el más parecido de una paleta fija.
+## Solo actúa si el 3D está pixelado; en "Nativa" no se aplica.
+func set_palette_lut(lut: Texture2D) -> void:
+	_palette_lut = lut
+	_apply_palette()
+
+
+## true si ahora mismo se está dibujando con paleta.
+func has_palette() -> bool:
+	return _rect.material != null
+
+
+func _apply_palette() -> void:
+	if _palette_lut == null or not is_pixelated():
+		_rect.material = null
+		return
+	if _palette_material == null:
+		_palette_material = ShaderMaterial.new()
+		_palette_material.shader = PALETTE_SHADER
+	_palette_material.set_shader_parameter("lut", _palette_lut)
+	_rect.material = _palette_material
 
 
 func is_pixelated() -> bool:

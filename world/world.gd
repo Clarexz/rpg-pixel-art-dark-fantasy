@@ -12,6 +12,8 @@ extends Node3D
 ## además usan las pruebas automáticas). Se cambia entre ellas en Ajustes.
 const MAIN_ZONE: String = "res://world/zones/hondonada/hondonada.tscn"
 const PRACTICE_ZONE: String = "res://world/zones/greybox/greybox.tscn"
+## Prueba de paisaje: terreno con relieve, a campo abierto (ver docs/mundo-paisaje.md).
+const LANDSCAPE_ZONE: String = "res://world/zones/paisaje/paisaje.tscn"
 
 ## Zona con la que empieza el juego (si se deja vacío, la principal).
 @export var start_zone: PackedScene
@@ -67,6 +69,11 @@ func _ready() -> void:
 	_panel.closed.connect(_on_settings_closed)
 	_duel.finished.connect(_on_duel_finished)
 	_duel.memory_saved.connect(func(_m: RivalMemory) -> void: _rivals.save())
+	_panel.zone_options = [
+		{"id": &"hondonada", "name": "Hondonada de ceniza", "path": MAIN_ZONE},
+		{"id": &"greybox", "name": "Campo de pruebas (nivel gris)", "path": PRACTICE_ZONE},
+		{"id": &"paisaje", "name": "Prueba de paisaje", "path": LANDSCAPE_ZONE},
+	]
 	_panel.zone_switch_requested.connect(_on_zone_switch_requested)
 	load_zone(start_zone if start_zone else load(MAIN_ZONE) as PackedScene)
 	apply_mode()
@@ -88,6 +95,7 @@ func load_zone(scene: PackedScene) -> Zone:
 	for enemy: Enemy in zone.enemies():
 		enemy.engaged.connect(_on_enemy_engaged)
 	_duel.zone_id = zone.zone_id()
+	Graphics.set_palette_lut(zone.data.palette_lut if zone.data else null)
 	_player.global_transform = zone.player_start()
 	_player.velocity = Vector3.ZERO
 	return zone
@@ -212,10 +220,9 @@ func _open_settings() -> void:
 	_panel.open()
 
 
-## Ajustes > "Ir al campo de pruebas" / "Volver a la Hondonada".
-func _on_zone_switch_requested() -> void:
-	var to_practice: bool = zone == null or zone.zone_id() != &"greybox"
-	load_zone(load(PRACTICE_ZONE if to_practice else MAIN_ZONE) as PackedScene)
+## Ajustes > Zona: ir a la zona elegida.
+func _on_zone_switch_requested(path: String) -> void:
+	load_zone(load(path) as PackedScene)
 
 
 func _on_settings_closed() -> void:
