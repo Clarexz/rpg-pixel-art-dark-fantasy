@@ -14,6 +14,8 @@ const MAIN_ZONE: String = "res://world/zones/hondonada/hondonada.tscn"
 const PRACTICE_ZONE: String = "res://world/zones/greybox/greybox.tscn"
 ## Prueba de paisaje: terreno con relieve, a campo abierto (ver docs/mundo-paisaje.md).
 const LANDSCAPE_ZONE: String = "res://world/zones/paisaje/paisaje.tscn"
+## La Hondonada del plano nuevo, con relieve (ver docs/mundo-hondonada.md).
+const HONDONADA_PLANO_ZONE: String = "res://world/zones/hondonada_plano/hondonada_plano.tscn"
 
 ## Zona con la que empieza el juego (si se deja vacío, la principal).
 @export var start_zone: PackedScene
@@ -73,6 +75,7 @@ func _ready() -> void:
 		{"id": &"hondonada", "name": "Hondonada de ceniza", "path": MAIN_ZONE},
 		{"id": &"greybox", "name": "Campo de pruebas (nivel gris)", "path": PRACTICE_ZONE},
 		{"id": &"paisaje", "name": "Prueba de paisaje", "path": LANDSCAPE_ZONE},
+		{"id": &"hondonada_plano", "name": "Hondonada (plano nuevo)", "path": HONDONADA_PLANO_ZONE},
 	]
 	_panel.zone_switch_requested.connect(_on_zone_switch_requested)
 	load_zone(start_zone if start_zone else load(MAIN_ZONE) as PackedScene)

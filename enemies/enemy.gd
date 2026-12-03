@@ -39,6 +39,9 @@ const GRAVITY: float = 18.0
 @export var walk_speed: float = 1.0
 ## Segundos para reaparecer después de vencerlo (prototipo).
 @export var respawn_time: float = 15.0
+## Regla "nada de arte": en vez del sprite, se ve un bloque rojo simple (1 x 1.8 x 1 m
+## para un carroñero; más grande si el sprite es más grande). Solo cambia lo que ves.
+@export var placeholder_block: bool = false
 @export_group("Peso")
 ## A esta distancia (m) todavía se oye su paso; más lejos, silencio.
 @export var step_hear_radius: float = 12.0
@@ -92,6 +95,8 @@ var _bounce_amp: float = 0.0
 var _knock_left: float = 0.0
 var _knock_dir: Vector3 = Vector3.ZERO
 var _dust: CPUParticles3D
+## Material del bloque rojo (solo si placeholder_block).
+var _block_mat: StandardMaterial3D
 
 @onready var _sprite: Sprite3D = $Sprite
 @onready var _guard: MeshInstance3D = $Guard
@@ -121,6 +126,35 @@ func _ready() -> void:
 	_label.text = ""
 	_last_pos = global_position
 	_make_dust()
+	if placeholder_block:
+		_show_placeholder_block()
+
+
+## El bloque copia cada cuadro el color (modulate) del sprite oculto, así que
+## también muestra los destellos del golpe y la alarma.
+func _process(_delta: float) -> void:
+	if _block_mat:
+		_block_mat.albedo_color = Color(0.85, 0.1, 0.08) * _sprite.modulate
+
+
+## Esconde el sprite y pone un bloque rojo sin luz del tamaño del sprite.
+func _show_placeholder_block() -> void:
+	_sprite.hide()
+	var height: float = 48.0 * data.pixel_size
+	var width: float = height * 0.55
+	var block: MeshInstance3D = MeshInstance3D.new()
+	block.name = "PlaceholderBlock"
+	var box: BoxMesh = BoxMesh.new()
+	box.size = Vector3(width, height, width)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.85, 0.1, 0.08)
+	box.material = mat
+	_block_mat = mat
+	block.mesh = box
+	block.position.y = height * 0.5
+	block.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(block)
 
 
 func is_rival() -> bool:

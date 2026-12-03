@@ -1,0 +1,49 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://world/zones/zone.gd" id="1_zone"]
+[ext_resource type="Script" path="res://world/zones/hondonada_plano/hondonada_builder.gd" id="2_builder"]
+[ext_resource type="Resource" path="res://world/zones/hondonada_plano/hondonada_plano_zone.tres" id="3_data"]
+[ext_resource type="PackedScene" path="res://enemies/enemy.tscn" id="4_enemy"]
+[ext_resource type="Resource" path="res://enemies/data/scavenger.tres" id="5_scav"]
+[ext_resource type="Resource" path="res://enemies/data/slag_golem.tres" id="6_golem"]
+
+[node name="HondonadaPlano" type="Node3D"]
+script = ExtResource("1_zone")
+data = ExtResource("3_data")
+
+[node name="Builder" type="Node3D" parent="."]
+script = ExtResource("2_builder")
+
+; La altura (y) de PlayerStart y de los enemigos la corrige el Builder según el
+; terreno; aquí solo importan x y z.
+[node name="PlayerStart" type="Marker3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 12.2, -4.5)
+
+[node name="Enemies" type="Node3D" parent="."]
+
+[node name="Scavenger1" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -24, 12, -30)
+data = ExtResource("5_scav")
+placeholder_block = true
+
+[node name="Scavenger2" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 27, 0, -72)
+data = ExtResource("5_scav")
+placeholder_block = true
+
+[node name="Scavenger3" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, -95)
+data = ExtResource("5_scav")
+placeholder_block = true
+
+[node name="SlagGolem1" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 54, 4, -159)
+data = ExtResource("6_golem")
+patrol_radius = 2.0
+walk_speed = 0.6
+placeholder_block = true
+
+[node name="Scavenger4" parent="Enemies" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -42, 0, -144)
+data = ExtResource("5_scav")
+placeholder_block = true
