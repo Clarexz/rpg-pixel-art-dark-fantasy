@@ -12,7 +12,8 @@ extends Node
 ## 9) la Fundición: portón cerrado con colisión (y open()), 3 chimeneas,
 ## 10) el campanario sobre el Otero, 11) las 2 piedras-ancla,
 ## 12) las rejas de los atajos: abren solo desde el lado del valle,
-## 13) el camino principal sigue caminable y los flancos de la Loma son un escalón.
+## 13) el camino principal sigue caminable y los flancos de la Loma son un escalón,
+## 14) el Escorial tapa la nave desde la Loma (no las chimeneas) y se ve desde el Otero.
 ## Corre en CI con: godot --headless --path . res://tools/tests/hondonada_plano_test.tscn
 
 const WORLD: PackedScene = preload("res://world/world.tscn")
@@ -227,7 +228,7 @@ func _lugares(b: HondonadaBuilder, player: Player) -> void:
 		if (a as AnchorStone).anchor_id == &"plaza":
 			_check(Vector2(a3.global_position.x - 18.0, a3.global_position.z + 108.0).length() < 0.5, "la ancla de la Plaza debería estar en (18, -108)")
 		else:
-			_check(Vector2(a3.global_position.x - 4.0, a3.global_position.z + 9.0).length() < 0.5, "la ancla de la Loma debería estar en (4, -9)")
+			_check(Vector2(a3.global_position.x - 8.0, a3.global_position.z + 13.0).length() < 0.5, "la ancla de la Loma debería estar en (8, -13)")
 			_check(a3.global_position.distance_to(Vector3(0.0, 12.0, -4.5)) > 3.0, "la ancla de la Loma estorba al PlayerStart")
 
 	print("Paso 12: rejas de los atajos")
@@ -276,6 +277,46 @@ func _lugares(b: HondonadaBuilder, player: Player) -> void:
 			var gz: float = (b.height_at(q.x, q.y + 1.0) - b.height_at(q.x, q.y - 1.0)) * 0.5
 			rworst = maxf(rworst, rad_to_deg(atan(Vector2(gx, gz).length())))
 		_check(rworst < 35.0, "la escalera es muy empinada (%.1f°)" % rworst)
+
+	print("Paso 14: el Escorial y la vista a la Fundición")
+	_check(b.height_at(78.0, -172.0) > 18.0, "el Escorial debería medir 18 m o más (%.1f)" % b.height_at(78.0, -172.0))
+	_check(b.height_at(78.0, -166.0) - b.height_at(78.0, -161.0) > 12.0, "las laderas del Escorial deberían ser empinadas")
+	# El tajo del camino (en codo) y el del atajo este quedan al nivel del suelo.
+	for q: Vector2 in [Vector2(58, -165), Vector2(63, -171), Vector2(68, -178), Vector2(96, -172)]:
+		_check(b.height_at(q.x, q.y) < 5.0, "el tajo en %s debería estar al nivel del suelo (%.1f)" % [q, b.height_at(q.x, q.y)])
+	var fnode: Node3D = b.get_node("Foundry")
+	var eye_loma: Vector3 = Vector3(0.0, b.height_at(0.0, -4.5) + 1.7, -4.5)
+	var eye_otero: Vector3 = Vector3(16.0, b.height_at(16.0, -157.0) + 1.7, -157.0)
+	var from_loma: float = _nave_visible(b, fnode, eye_loma)
+	var from_otero: float = _nave_visible(b, fnode, eye_otero)
+	print("  nave visible: desde la Loma %.0f%%, desde el Otero %.0f%%" % [from_loma * 100.0, from_otero * 100.0])
+	_check(from_loma <= 0.10, "la nave se ve demasiado desde la Loma (%.0f%%)" % (from_loma * 100.0))
+	_check(from_otero >= 0.60, "la nave debería verse desde el Otero (%.0f%%)" % (from_otero * 100.0))
+	for i: int in range(1, 4):
+		var top: Vector3 = (fnode.get_node("Chimney%d" % i) as Node3D).global_position
+		_check(_sees(b, eye_loma, top), "la chimenea %d debería verse desde la Loma" % i)
+
+
+## ¿Se ve `p` desde `eye`? Solo cuenta el terreno (muestrea la línea de visión).
+func _sees(b: HondonadaBuilder, eye: Vector3, p: Vector3) -> bool:
+	for s: int in range(1, 200):
+		var q: Vector3 = eye.lerp(p, float(s) / 200.0)
+		if b.height_at(q.x, q.z) > q.y:
+			return false
+	return true
+
+
+## Qué fracción de una rejilla de 75 puntos de la nave se ve desde `eye`.
+func _nave_visible(b: HondonadaBuilder, foundry: Node3D, eye: Vector3) -> float:
+	var seen: int = 0
+	var total: int = 0
+	for lx: float in [-15.0, -7.5, 0.0, 7.5, 15.0]:
+		for lz: float in [-9.0, 0.0, 9.0]:
+			for ly: float in [0.0, 6.0, 12.0, 14.0, 16.0]:
+				total += 1
+				if _sees(b, eye, foundry.to_global(Vector3(lx, ly, lz))):
+					seen += 1
+	return float(seen) / float(total)
 
 
 func _frames(n: int) -> void:

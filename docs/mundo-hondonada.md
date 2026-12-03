@@ -72,12 +72,20 @@ geometría en **una sola malla** con color por vértice, y las colisiones son ca
   cartelitos cada una). El portón (`FoundryGate`, `foundry_gate.gd`) está cerrado,
   con colisión y `open()` (esconde y quita la colisión; hoy nadie lo llama). Rendijas
   y ventanas altas con un brillo naranja tenue (malla sin luz).
+- **El Escorial** (cresta de escoria): 22 m de alto, de x 52 al acantilado este y
+  centrada en z -172.5, con laderas casi verticales (no se sube), pintada de escoria
+  oscura en el shader. Tapa la nave de la Fundición desde la Loma (medido: ~1% de la
+  nave visible desde el inicio; desde la cima del Otero junto al campanario se ve ~68%),
+  pero las chimeneas y el humo asoman por encima. Dos tajos la cruzan: el del camino
+  a la Fundición, estrecho (5 m) y **en codo** (así no se ve a través), que arranca junto
+  al gólem (54, -159); y uno recto en x = 96 para el atajo este. La Fundición se
+  puede rodear por el norte del Escorial (sin tajo); el cerro solo la oculta a la vista.
 - **El campanario roto** (nodo `BellTower`) en la cima del Otero (12, -159): torre de
   piedra de 4 x 4 m y ~12 m con la cima quebrada (pilares de alturas distintas y una
   losa inclinada), colisión, y una campana caída de lado al pie.
 - **Piedras-ancla** (2, solo visuales; `anchor_stone.gd`): monolito de 1.2 x 2.8 m con
   vetas ámbar y un círculo de piedras bajas; grupo `anchor_stone` y `anchor_id`
-  (`&"loma"` en (4, -9) y `&"plaza"` en (18, -108)). Sin lógica de descanso. Llevan una
+  (`&"loma"` en (8, -13) y `&"plaza"` en (18, -108)). Sin lógica de descanso. Llevan una
   `OmniLight3D` pequeña y cálida.
 - **Relieve de la Loma**: los bordes oeste y este de la Loma y su cara sur ahora caen
   como un **escalón empinado** de 12 m (no se sube). Solo se baja caminando por el
@@ -92,7 +100,7 @@ pie del atajo, abres la reja y desde entonces es un camino corto de vuelta a la 
 - **Senderos** (1 m de medio ancho, más tenues que el camino principal; se pintan en
   el shader con los uniforms `sc_segs`): el oeste va de (-12, -180) por (-33, -132)
   rodeando el estanque hasta el pie de la escalera en (-24, -62); el este va de
-  (84, -180) por (66, -108) hasta (44, -62).
+  (88, -192) por el tajo del Escorial (96, -184 a -158) y (66, -108) hasta (44, -62).
 - **Escaleras**: la rampa es el propio suelo (sale de `height_at`, así la colisión es
   la del terreno) de 12 m de subida en ~25 m (27° de pendiente), con peldaños de piedra
   solo visuales encima y parapetos con colisión a cada lado. La oeste sube a (-24, -38);
@@ -135,10 +143,9 @@ entre ~10 y ~40 por vista (la vista aérea alta es la peor).
 
 ## Dudas / notas
 
-- La nave de la Fundición **no queda tapada por el Otero** desde la Loma: el Otero
-  (12, -159) no está en la línea Loma-Fundición (va hacia el este) y, aunque lo
-  estuviera, mide 10 m y el ojo del jugador está a ~14 m. Medido: 70 de 75 puntos de
-  la nave se ven desde el inicio. Las chimeneas y el humo asoman, como se quería.
+- El Otero solo no tapa la nave desde la Loma (no está en la línea y mide 10 m), por
+  eso existe el Escorial. Su borde oeste empieza en x 52 (más al oeste taparía la vista
+  desde el Otero). La prueba mide ambas vistas con una rejilla de 75 puntos de la nave.
 - El escalón de la Loma es de 12 m (toda su altura), no de 6-8 m, para que no se
   pueda subir por ningún lado; las escaleras quedaron más largas (~25 m) para que
   la rampa sea caminable.

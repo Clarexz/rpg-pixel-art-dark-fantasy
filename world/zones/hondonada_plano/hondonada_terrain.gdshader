@@ -20,7 +20,7 @@ uniform vec3 ramp_flag[5];
 uniform vec3 sun_dir = vec3(0.5, 0.4, 0.6);
 
 // Camino: segmentos (x1, z1, x2, z2) en metros y medio ancho del camino.
-uniform vec4 segs[16];
+uniform vec4 segs[24];
 uniform int seg_count = 0;
 uniform float path_half_width = 2.0;
 // Senderos de los atajos (más angostos y tenues) y la Plaza (x, z, radio, radio).
@@ -95,6 +95,8 @@ void fragment() {
 	else if (ell(p.xz, plaza_area) + (n2 - 0.5) * 0.12 < 1.0) mat = 6;
 	else if (path_dist(p.xz) < path_half_width + (n2 - 0.5) * 0.7) mat = 1;
 	else if (sc_dist(p.xz) < sc_half_width + (n2 - 0.5) * 0.5) mat = 5;
+	// El Escorial (cresta de escoria): oscuro en lo alto y en sus laderas.
+	if (p.x > 20.0 && p.x < 108.0 && p.z < -158.0 && p.z > -187.0 && p.y > 3.0) mat = 4;
 	float t;
 	if (mat == 0) t = texture(pat_grass, uv).r;
 	else if (mat == 1 || mat == 5) t = texture(pat_path, uv).r;

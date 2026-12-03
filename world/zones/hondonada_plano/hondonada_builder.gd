@@ -44,7 +44,19 @@ const MAIN_PATH: Array[Vector2] = [
 	Vector2(-12, -180), Vector2(0, -222), Vector2(0, -249),
 ]
 const FOREST_BRANCH: Array[Vector2] = [Vector2(6, -90), Vector2(-39, -132), Vector2(-63, -159)]
-const FOUNDRY_BRANCH: Array[Vector2] = [Vector2(18, -120), Vector2(54, -159), Vector2(72, -186)]
+## La rama a la Fundición cruza el Escorial por un tajo con forma de codo.
+const FOUNDRY_BRANCH: Array[Vector2] = [
+	Vector2(18, -120), Vector2(54, -159), Vector2(58, -163), Vector2(58, -171),
+	Vector2(68, -171), Vector2(68, -182), Vector2(72, -188),
+]
+## El Escorial: cresta de escoria que tapa la nave de la Fundición desde la Loma.
+## Corre de x ~50 al acantilado este, centrada en z = RIDGE_Z. Dos tajos la cruzan:
+## el del camino (en codo: no se ve a través) y el del atajo este (recto).
+const RIDGE_HEIGHT: float = 22.0
+const RIDGE_Z: float = -172.5
+const RIDGE_X0: float = 52.0
+const RIDGE_CUT_ROAD: Array[Vector2] = [Vector2(58, -156), Vector2(58, -171), Vector2(68, -171), Vector2(68, -190)]
+const RIDGE_CUT_EAST: Array[Vector2] = [Vector2(96, -154), Vector2(96, -192)]
 
 ## --- mundo.4: lugares ---
 ## La Plaza: (x, z, radio). Explanada plana a 0 m con suelo de losas.
@@ -56,7 +68,9 @@ const WEST_SHORTCUT: Array[Vector2] = [
 	Vector2(-12, -180), Vector2(-33, -132), Vector2(-14, -112), Vector2(-6, -92),
 	Vector2(-12, -72), Vector2(-24, -62),
 ]
-const EAST_SHORTCUT: Array[Vector2] = [Vector2(84, -180), Vector2(66, -108), Vector2(44, -62)]
+const EAST_SHORTCUT: Array[Vector2] = [
+	Vector2(88, -192), Vector2(96, -184), Vector2(96, -158), Vector2(66, -108), Vector2(44, -62),
+]
 const WEST_RAMP: Array[Vector2] = [Vector2(-24, -62), Vector2(-24, -38)]
 const EAST_RAMP: Array[Vector2] = [Vector2(44, -62), Vector2(36, -38)]
 ## Medio ancho plano de una escalera (más allá, el suelo cae en 2 m).
@@ -203,6 +217,13 @@ func height_at(x: float, z: float) -> float:
 	# La Plaza: explanada plana a 0 m (su borde se funde en 4 m).
 	var wp: float = 1.0 - smoothstep(PLAZA.z, PLAZA.z + 4.0, Vector2(x, z).distance_to(Vector2(PLAZA.x, PLAZA.y)))
 	y = lerpf(y, 0.0, wp)
+	# El Escorial: cresta de escoria empinada (no se sube) con dos tajos.
+	var rz: float = 1.0 - smoothstep(5.0, 9.0, absf(z - RIDGE_Z))
+	if rz > 0.0:
+		var rx: float = smoothstep(RIDGE_X0 - 4.0, RIDGE_X0 + 4.0, x)
+		var p2: Vector2 = Vector2(x, z)
+		var cut: float = minf(polyline_distance(p2, RIDGE_CUT_ROAD), polyline_distance(p2, RIDGE_CUT_EAST))
+		y += RIDGE_HEIGHT * rx * rz * smoothstep(2.4, 4.4, cut)
 	# Paredes del valle: acantilados que no se pueden escalar.
 	y += 45.0 * smoothstep(CLIFF_START, CLIFF_START + 15.0, ax)
 	y += 25.0 * smoothstep(CLIFF_START + 15.0, CLIFF_START + 30.0, ax)
@@ -363,7 +384,7 @@ func _terrain_material() -> ShaderMaterial:
 	m.set_shader_parameter("ramp_slag", _hexs(["#0c0a0e", "#1a1519", "#2a2226", "#40302f", "#7a4a34"]))
 	m.set_shader_parameter("sun_dir", Vector3(0.82, 0.4, -0.57))
 	var segs: PackedVector4Array = PackedVector4Array(_path_segments)
-	segs.resize(16)  # el shader espera exactamente 16 (los sobrantes no se usan)
+	segs.resize(24)  # el shader espera exactamente 24 (los sobrantes no se usan)
 	m.set_shader_parameter("segs", segs)
 	m.set_shader_parameter("seg_count", _path_segments.size())
 	m.set_shader_parameter("path_half_width", PATH_HALF_WIDTH)
@@ -479,7 +500,7 @@ func _trees() -> void:
 		if path_distance(x, z) < 4.5 or shortcut_distance(x, z) < 4.5:
 			continue
 		# Sin árboles en el pueblo, la Plaza ni la cima del Otero.
-		if ell(x, z, PUEBLO) < 1.6 or Vector2(x, z).distance_to(Vector2(PLAZA.x, PLAZA.y)) < 20.0 or Vector2(x, z).distance_to(Vector2(OTERO.x, OTERO.y)) < 10.0:
+		if (x > 20.0 and z < -156.0 and z > -190.0) or ell(x, z, PUEBLO) < 1.6 or Vector2(x, z).distance_to(Vector2(PLAZA.x, PLAZA.y)) < 20.0 or Vector2(x, z).distance_to(Vector2(OTERO.x, OTERO.y)) < 10.0:
 			continue
 		var s: float = rng.randf_range(0.3, 0.45)  # metros por pixel del sprite
 		var y: float = height_at(x, z)

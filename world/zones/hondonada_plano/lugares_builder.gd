@@ -32,7 +32,7 @@ func build() -> void:
 	_village()
 	_foundry()
 	_bell_tower()
-	_anchor_stone(&"loma", Vector2(4.0, -9.0))
+	_anchor_stone(&"loma", Vector2(8.0, -13.0))
 	_anchor_stone(&"plaza", Vector2(HondonadaBuilder.PLAZA.x, HondonadaBuilder.PLAZA.y))
 	_shortcuts()
 
