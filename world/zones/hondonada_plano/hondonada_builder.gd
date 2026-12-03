@@ -46,6 +46,30 @@ const MAIN_PATH: Array[Vector2] = [
 const FOREST_BRANCH: Array[Vector2] = [Vector2(6, -90), Vector2(-39, -132), Vector2(-63, -159)]
 const FOUNDRY_BRANCH: Array[Vector2] = [Vector2(18, -120), Vector2(54, -159), Vector2(72, -186)]
 
+## --- mundo.4: lugares ---
+## La Plaza: (x, z, radio). Explanada plana a 0 m con suelo de losas.
+const PLAZA: Vector3 = Vector3(18.0, -108.0, 10.0)
+## Atajos: senderos que llegan al pie de una escalera. Cada escalera ("rampa")
+## va de su pie (en el valle) a su cima (sobre la Loma).
+## El oeste da un rodeo para no cruzar el estanque.
+const WEST_SHORTCUT: Array[Vector2] = [
+	Vector2(-12, -180), Vector2(-33, -132), Vector2(-14, -112), Vector2(-6, -92),
+	Vector2(-12, -72), Vector2(-24, -62),
+]
+const EAST_SHORTCUT: Array[Vector2] = [Vector2(84, -180), Vector2(66, -108), Vector2(44, -62)]
+const WEST_RAMP: Array[Vector2] = [Vector2(-24, -62), Vector2(-24, -38)]
+const EAST_RAMP: Array[Vector2] = [Vector2(44, -62), Vector2(36, -38)]
+## Medio ancho plano de una escalera (más allá, el suelo cae en 2 m).
+const RAMP_HALF_WIDTH: float = 2.2
+## Medio ancho de un sendero de atajo (más angosto que el camino principal).
+const SHORTCUT_HALF_WIDTH: float = 1.0
+## Parte del camino principal que baja de la Loma (para dejarla caminable).
+const DESCENT_PATH: Array[Vector2] = [
+	Vector2(0, -12), Vector2(-24, -30), Vector2(18, -45), Vector2(-6, -63), Vector2(6, -90),
+]
+## Z donde la Loma cae como un escalón (fuera del camino y de las escaleras).
+const LOMA_STEP_Z: float = -45.5
+
 ## Muro de ceniza: franja en Z y semiancho en X.
 const WALL_Z_NORTH: float = -275.0
 const WALL_Z_SOUTH: float = -250.0
@@ -58,6 +82,7 @@ const CITADEL_POS: Vector3 = Vector3(0.0, 60.0, -1000.0)
 const CITADEL_SCALE: float = 1.25
 
 var _path_segments: Array[Vector4] = []  # (x1, z1, x2, z2) de todos los tramos
+var _shortcut_segments: Array[Vector4] = []  # lo mismo, de los senderos de atajo
 var _ash_wall: AshWall
 
 
@@ -66,6 +91,9 @@ func _init() -> void:
 	for line: Array[Vector2] in [MAIN_PATH, FOREST_BRANCH, FOUNDRY_BRANCH]:
 		for i: int in line.size() - 1:
 			_path_segments.append(Vector4(line[i].x, line[i].y, line[i + 1].x, line[i + 1].y))
+	for line: Array[Vector2] in [WEST_SHORTCUT, EAST_SHORTCUT]:
+		for i: int in line.size() - 1:
+			_shortcut_segments.append(Vector4(line[i].x, line[i].y, line[i + 1].x, line[i + 1].y))
 
 
 func _ready() -> void:
@@ -78,6 +106,8 @@ func _ready() -> void:
 	_mine_mouth()
 	_ash_wall_build()
 	_citadel()
+	# mundo.4: pueblo, Fundición, campanario, piedras-ancla y atajos.
+	LugaresBuilder.new(self).build()
 
 
 # --- Fórmulas del relieve -------------------------------------------------------
@@ -113,6 +143,36 @@ func path_distance(x: float, z: float) -> float:
 	return best
 
 
+## Distancia (m) al sendero de atajo más cercano.
+func shortcut_distance(x: float, z: float) -> float:
+	var best: float = INF
+	var p: Vector2 = Vector2(x, z)
+	for s: Vector4 in _shortcut_segments:
+		var a: Vector2 = Vector2(s.x, s.y)
+		var ab: Vector2 = Vector2(s.z, s.w) - a
+		var t: float = clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		best = minf(best, p.distance_to(a + ab * t))
+	return best
+
+
+## Qué parte (0..1) de la altura de la Loma queda en la cara SUR de la Loma.
+## Junto al camino principal baja suave (el viejo `smoothstep(-80, -40, z)`);
+## en el resto es un escalón empinado; y las dos escaleras de los atajos son
+## rampas que suben ese escalón.
+func _loma_south(x: float, z: float) -> float:
+	var smooth_down: float = smoothstep(-80.0, -40.0, z)
+	var steep: float = smoothstep(LOMA_STEP_Z - 2.5, LOMA_STEP_Z + 2.5, z)
+	var near_path: float = 1.0 - smoothstep(7.0, 16.0, polyline_distance(Vector2(x, z), DESCENT_PATH))
+	var f: float = lerpf(steep, smooth_down, near_path)
+	for ramp: Array[Vector2] in [WEST_RAMP, EAST_RAMP]:
+		var a: Vector2 = ramp[0]
+		var ab: Vector2 = ramp[1] - a
+		var t: float = clampf((Vector2(x, z) - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		var d: float = Vector2(x, z).distance_to(a + ab * t)
+		f = lerpf(f, t, 1.0 - smoothstep(RAMP_HALF_WIDTH, RAMP_HALF_WIDTH + 2.0, d))
+	return f
+
+
 ## Altura del suelo en (x, z). El fondo del valle es ~0.
 func height_at(x: float, z: float) -> float:
 	var ax: float = absf(x)
@@ -120,7 +180,8 @@ func height_at(x: float, z: float) -> float:
 	var dz_sur: float = maxf(0.0, z - LOMA.y) / LOMA.w
 	var dx_loma: float = ax / LOMA.z
 	var d_loma: float = sqrt(dx_loma * dx_loma + dz_sur * dz_sur)
-	var y: float = LOMA_HEIGHT * (1.0 - smoothstep(0.75, 1.0, d_loma)) * smoothstep(-80.0, -40.0, z)
+	# Los flancos este y oeste caen en un escalón empinado (no se pueden subir).
+	var y: float = LOMA_HEIGHT * (1.0 - smoothstep(0.78, 0.86, d_loma)) * _loma_south(x, z)
 	# El Otero: loma de laderas suaves.
 	y += OTERO_HEIGHT * (1.0 - smoothstep(0.4, 1.35, ell(x, z, OTERO)))
 	# Cuesta arriba al norte: de 0 a +6.
@@ -139,6 +200,9 @@ func height_at(x: float, z: float) -> float:
 	y -= POND_DEPTH * (1.0 - smoothstep(0.55, 1.0, ell(x, z, ESTANQUE)))
 	# Caminos: hundidos ~0.45 m.
 	y -= 0.45 * (1.0 - smoothstep(1.3, 3.0, path_distance(x, z)))
+	# La Plaza: explanada plana a 0 m (su borde se funde en 4 m).
+	var wp: float = 1.0 - smoothstep(PLAZA.z, PLAZA.z + 4.0, Vector2(x, z).distance_to(Vector2(PLAZA.x, PLAZA.y)))
+	y = lerpf(y, 0.0, wp)
 	# Paredes del valle: acantilados que no se pueden escalar.
 	y += 45.0 * smoothstep(CLIFF_START, CLIFF_START + 15.0, ax)
 	y += 25.0 * smoothstep(CLIFF_START + 15.0, CLIFF_START + 30.0, ax)
@@ -210,6 +274,27 @@ func _pattern_slag() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+## Parche de 32x32 de losas de piedra de la Plaza: losas de 16 px con juntas
+## oscuras y algunas losas más claras o desgastadas.
+func _pattern_flagstone() -> ImageTexture:
+	var img: Image = Image.create(32, 32, false, Image.FORMAT_RGB8)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 5
+	var tone: Array[float] = [1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0]
+	for y: int in 32:
+		for x: int in 32:
+			var cell: int = (x / 16) + 2 * (y / 16)
+			var level: float = tone[cell]
+			if x % 16 == 0 or y % 16 == 0:
+				level = 0.0  # juntas
+			img.set_pixel(x, y, Color(level, level, level))
+	for k: int in 18:
+		var v: float = 2.0 / 3.0 if k % 2 == 0 else 0.0
+		img.set_pixel(rng.randi() % 32, rng.randi() % 32, Color(v, v, v))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
 func _terrain() -> void:
 	var size: Vector2i = _grid()
 	_heights = PackedFloat32Array()
@@ -263,6 +348,8 @@ func _terrain_material() -> ShaderMaterial:
 	m.set_shader_parameter("pat_rock", _pattern("rock"))
 	m.set_shader_parameter("pat_ash", _pattern("ash"))
 	m.set_shader_parameter("pat_slag", _pattern_slag())
+	m.set_shader_parameter("pat_flag", _pattern_flagstone())
+	m.set_shader_parameter("ramp_flag", _hexs(["#2a2626", "#463f3d", "#625955", "#827870", "#a39a8e"]))
 	var ni: Image = Image.create(64, 64, false, Image.FORMAT_RGB8)
 	for y: int in 64:
 		for x: int in 64:
@@ -280,6 +367,12 @@ func _terrain_material() -> ShaderMaterial:
 	m.set_shader_parameter("segs", segs)
 	m.set_shader_parameter("seg_count", _path_segments.size())
 	m.set_shader_parameter("path_half_width", PATH_HALF_WIDTH)
+	var sc: PackedVector4Array = PackedVector4Array(_shortcut_segments)
+	sc.resize(16)
+	m.set_shader_parameter("sc_segs", sc)
+	m.set_shader_parameter("sc_count", _shortcut_segments.size())
+	m.set_shader_parameter("sc_half_width", SHORTCUT_HALF_WIDTH)
+	m.set_shader_parameter("plaza_area", Vector4(PLAZA.x, PLAZA.y, PLAZA.z, PLAZA.z))
 	m.set_shader_parameter("forest_area", BOSQUE)
 	m.set_shader_parameter("foundry_area", FUNDICION)
 	m.set_shader_parameter("pond_area", ESTANQUE)
@@ -383,7 +476,10 @@ func _trees() -> void:
 			z = rng.randf_range(-245.0, -95.0)
 			if ell(x, z, BOSQUE) < 1.0 or ell(x, z, ESTANQUE) < 1.15 or ell(x, z, FUNDICION) < 1.0:
 				continue
-		if path_distance(x, z) < 4.5:
+		if path_distance(x, z) < 4.5 or shortcut_distance(x, z) < 4.5:
+			continue
+		# Sin árboles en el pueblo, la Plaza ni la cima del Otero.
+		if ell(x, z, PUEBLO) < 1.6 or Vector2(x, z).distance_to(Vector2(PLAZA.x, PLAZA.y)) < 20.0 or Vector2(x, z).distance_to(Vector2(OTERO.x, OTERO.y)) < 10.0:
 			continue
 		var s: float = rng.randf_range(0.3, 0.45)  # metros por pixel del sprite
 		var y: float = height_at(x, z)

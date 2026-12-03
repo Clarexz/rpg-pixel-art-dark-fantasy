@@ -6,7 +6,13 @@ extends Node
 ## 3) hay 5 enemigos comunes con bloque rojo (placeholder_block),
 ## 4) el muro de ceniza (AshWall) tiene colisión y se abre con open(),
 ## 5) existe la Ciudadela lejana y la paleta de la zona está puesta,
-## 6) el jugador se apoya en el suelo y no se hunde caminando al norte.
+## 6) el jugador se apoya en el suelo y no se hunde caminando al norte,
+## mundo.4 (lugares):
+## 8) el pueblo: >= 12 casas con colisión, lejos de enemigos y del camino,
+## 9) la Fundición: portón cerrado con colisión (y open()), 3 chimeneas,
+## 10) el campanario sobre el Otero, 11) las 2 piedras-ancla,
+## 12) las rejas de los atajos: abren solo desde el lado del valle,
+## 13) el camino principal sigue caminable y los flancos de la Loma son un escalón.
 ## Corre en CI con: godot --headless --path . res://tools/tests/hondonada_plano_test.tscn
 
 const WORLD: PackedScene = preload("res://world/world.tscn")
@@ -131,12 +137,155 @@ func _run() -> void:
 			if c is CollisionShape3D:
 				_check((c as CollisionShape3D).disabled, "open() debería quitar la colisión")
 
+	await _lugares(b, player)
+
 	Graphics.set_palette_lut(null)
+
+
+## Pruebas de mundo.4: pueblo, Fundición, campanario, anclas, atajos y relieve.
+func _lugares(b: HondonadaBuilder, player: Player) -> void:
+	print("Paso 8: pueblo en ruinas")
+	var village: Node = b.get_node_or_null("Village")
+	_check(village != null, "no existe el nodo Village")
+	var houses: Array[StaticBody3D] = []
+	if village:
+		for n: Node in village.get_children():
+			if n is StaticBody3D and n.has_meta("rect"):
+				houses.append(n as StaticBody3D)
+	print("  casas: %d" % houses.size())
+	_check(houses.size() >= 12, "debería haber al menos 12 casas, hay %d" % houses.size())
+	var enemy_pts: Array[Vector2] = [Vector2(27, -72), Vector2(6, -95)]
+	for h: StaticBody3D in houses:
+		var r: Rect2 = h.get_meta("rect")
+		var cs: CollisionShape3D = h.get_child(0) as CollisionShape3D
+		_check(cs != null and cs.shape is BoxShape3D and not cs.disabled, "%s no tiene colisión" % h.name)
+		_check(r.size.x >= 5.0 and r.size.x <= 8.0 and r.size.y >= 5.0 and r.size.y <= 8.0, "%s mide fuera de 5-8 m" % h.name)
+		for e: Vector2 in enemy_pts:
+			_check(LugaresBuilder.rect_distance(e, r) >= 4.0, "%s está a menos de 4 m de un enemigo %s" % [h.name, e])
+		_check(LugaresBuilder.rect_distance(Vector2(18, -108), r) >= 10.0, "%s invade la Plaza" % h.name)
+		var x: float = r.position.x
+		while x <= r.end.x:
+			var z: float = r.position.y
+			while z <= r.end.y:
+				_check(b.path_distance(x, z) > 2.5, "%s está sobre el camino (%.1f, %.1f)" % [h.name, x, z])
+				z += 1.0
+			x += 1.0
+	for i: int in houses.size():
+		for j: int in range(i + 1, houses.size()):
+			var ra: Rect2 = houses[i].get_meta("rect")
+			var rb: Rect2 = houses[j].get_meta("rect")
+			var gap: float = maxf(maxf(ra.position.x - rb.end.x, rb.position.x - ra.end.x), maxf(ra.position.y - rb.end.y, rb.position.y - ra.end.y))
+			_check(gap >= 4.0, "%s y %s dejan una calle de menos de 4 m (%.1f)" % [houses[i].name, houses[j].name, gap])
+	_check(absf(b.height_at(18.0, -108.0)) < 0.05 and absf(b.height_at(26.0, -108.0)) < 0.05, "la Plaza debería ser plana a 0 m")
+
+	print("Paso 9: Fundición")
+	var foundry: Node3D = b.get_node_or_null("Foundry") as Node3D
+	_check(foundry != null, "no existe la Fundición")
+	if foundry:
+		var gate: FoundryGate = foundry.get_node_or_null("FoundryGate") as FoundryGate
+		_check(gate != null, "no existe FoundryGate")
+		if gate:
+			_check(gate.visible and not gate.is_open, "FoundryGate debería estar cerrada")
+			var gcs: CollisionShape3D = gate.get_node("Collision")
+			_check(not gcs.disabled, "FoundryGate debería tener colisión")
+			# Mira hacia el gólem (suroeste): su +Z apunta a (54, -159).
+			var to_golem: Vector3 = Vector3(54.0, 0.0, -159.0) - gate.global_position
+			to_golem.y = 0.0
+			_check(gate.global_transform.basis.z.dot(to_golem.normalized()) > 0.95, "el portón no mira al patio del gólem")
+		var tops: Array[float] = []
+		for i: int in range(1, 4):
+			var ch: Node3D = foundry.get_node_or_null("Chimney%d" % i) as Node3D
+			_check(ch != null, "falta la chimenea %d" % i)
+			if ch:
+				tops.append(ch.global_position.y - 4.0)
+				_check(ch.get_node_or_null("Smoke") is CPUParticles3D, "la chimenea %d no echa humo" % i)
+		print("  alturas de chimeneas: %s" % [tops])
+		_check(tops.size() == 3 and tops.min() >= 27.5 and tops.max() <= 35.0, "las chimeneas deberían medir 28-34 m")
+		_check(tops.size() == 3 and absf(tops[0] - tops[1]) > 1.0 and absf(tops[1] - tops[2]) > 1.0, "las chimeneas deberían tener alturas distintas")
+		_check(foundry.get_node_or_null("FoundryBody") != null, "la nave no tiene colisión")
+		_check(foundry.get_node_or_null("FoundryGlow") != null, "falta el brillo de las ventanas")
+
+	print("Paso 10: campanario")
+	var tower: Node3D = b.get_node_or_null("BellTower") as Node3D
+	_check(tower != null, "no existe el campanario")
+	if tower:
+		_check(Vector2(tower.global_position.x - 12.0, tower.global_position.z + 159.0).length() < 1.0, "el campanario debería estar en (12, -159)")
+		_check(absf(tower.global_position.y - b.height_at(12.0, -159.0)) < 0.5, "el campanario no está sobre el Otero")
+		_check(tower.get_node_or_null("TowerBody") != null, "la torre no tiene colisión")
+		var top: float = (tower.get_node("BellTowerMesh") as MeshInstance3D).get_aabb().end.y
+		_check(top >= 10.0 and top <= 13.0, "la torre debería medir 10-12 m (%.1f)" % top)
+
+	print("Paso 11: piedras-ancla")
+	var anchors: Array[Node] = get_tree().get_nodes_in_group("anchor_stone")
+	var ids: Array[StringName] = []
+	for a: Node in anchors:
+		ids.append((a as AnchorStone).anchor_id)
+	print("  anclas: %s" % [ids])
+	_check(anchors.size() == 2 and ids.has(&"loma") and ids.has(&"plaza"), "deberían existir las anclas loma y plaza")
+	for a: Node in anchors:
+		var a3: Node3D = a as Node3D
+		if (a as AnchorStone).anchor_id == &"plaza":
+			_check(Vector2(a3.global_position.x - 18.0, a3.global_position.z + 108.0).length() < 0.5, "la ancla de la Plaza debería estar en (18, -108)")
+		else:
+			_check(Vector2(a3.global_position.x - 4.0, a3.global_position.z + 9.0).length() < 0.5, "la ancla de la Loma debería estar en (4, -9)")
+			_check(a3.global_position.distance_to(Vector3(0.0, 12.0, -4.5)) > 3.0, "la ancla de la Loma estorba al PlayerStart")
+
+	print("Paso 12: rejas de los atajos")
+	player.move_input = Vector2.ZERO
+	for gate_name: String in ["ShortcutGateWest", "ShortcutGateEast"]:
+		var sg: ShortcutGate = b.find_child(gate_name, true, false) as ShortcutGate
+		_check(sg != null, "no existe %s" % gate_name)
+		if sg == null:
+			continue
+		_check(not sg.is_open and sg.visible, "%s debería empezar cerrada" % gate_name)
+		_check(not (sg.get_node("Collision") as CollisionShape3D).disabled, "%s debería tener colisión" % gate_name)
+		# Desde arriba (lado de la escalera, z local < 0): no abre ni por la detección ni por contacto.
+		_check(not sg.touch_from(sg.to_global(Vector3(0.0, 1.0, -1.5))), "%s se abrió desde arriba" % gate_name)
+		player.global_position = sg.to_global(Vector3(0.0, 0.6, -1.5))
+		await _phys(4)
+		_check(not sg.is_open, "%s se abrió con el jugador arriba" % gate_name)
+		# Desde el valle: abre sola por el Area3D.
+		player.global_position = sg.to_global(Vector3(0.0, 0.6, 1.5))
+		await _phys(8)
+		_check(sg.is_open, "%s no se abrió desde el valle" % gate_name)
+		_check(not sg.visible and (sg.get_node("Collision") as CollisionShape3D).disabled, "%s abierta debería esconderse y quitar colisión" % gate_name)
+
+	print("Paso 13: relieve de la Loma y caminos")
+	var worst: float = 0.0
+	for i: int in HondonadaBuilder.MAIN_PATH.size() - 1:
+		var pa: Vector2 = HondonadaBuilder.MAIN_PATH[i]
+		var pb: Vector2 = HondonadaBuilder.MAIN_PATH[i + 1]
+		var steps: int = int(pa.distance_to(pb))
+		for k: int in steps:
+			var q: Vector2 = pa.lerp(pb, float(k) / steps)
+			var gx: float = (b.height_at(q.x + 1.0, q.y) - b.height_at(q.x - 1.0, q.y)) * 0.5
+			var gz: float = (b.height_at(q.x, q.y + 1.0) - b.height_at(q.x, q.y - 1.0)) * 0.5
+			worst = maxf(worst, rad_to_deg(atan(Vector2(gx, gz).length())))
+	print("  pendiente máxima del camino principal: %.1f°" % worst)
+	_check(worst < 35.0, "el camino principal es muy empinado (%.1f°)" % worst)
+	# Los flancos caen como escalón: >= 8 m en pocos metros, fuera del camino.
+	_check(b.height_at(-40.0, -42.0) - b.height_at(-40.0, -52.0) > 8.0, "el flanco oeste de la Loma debería ser un escalón")
+	_check(b.height_at(50.0, -42.0) - b.height_at(50.0, -52.0) > 8.0, "el flanco este de la Loma debería ser un escalón")
+	_check(b.height_at(62.0, -12.0) - b.height_at(70.0, -12.0) > 8.0, "el borde este de la Loma debería ser un escalón")
+	for ramp: Array[Vector2] in [HondonadaBuilder.WEST_RAMP, HondonadaBuilder.EAST_RAMP]:
+		_check(b.height_at(ramp[0].x, ramp[0].y) < 1.0 and b.height_at(ramp[1].x, ramp[1].y) > 11.0, "la rampa debería subir del valle a la Loma")
+		var rworst: float = 0.0
+		for k: int in 25:
+			var q: Vector2 = ramp[0].lerp(ramp[1], k / 24.0)
+			var gx: float = (b.height_at(q.x + 1.0, q.y) - b.height_at(q.x - 1.0, q.y)) * 0.5
+			var gz: float = (b.height_at(q.x, q.y + 1.0) - b.height_at(q.x, q.y - 1.0)) * 0.5
+			rworst = maxf(rworst, rad_to_deg(atan(Vector2(gx, gz).length())))
+		_check(rworst < 35.0, "la escalera es muy empinada (%.1f°)" % rworst)
 
 
 func _frames(n: int) -> void:
 	for i: int in n:
 		await get_tree().process_frame
+
+
+func _phys(n: int) -> void:
+	for i: int in n:
+		await get_tree().physics_frame
 
 
 func _check(ok: bool, message: String) -> void:
