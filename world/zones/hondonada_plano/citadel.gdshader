@@ -19,5 +19,5 @@ void vertex() {
 void fragment() {
 	float k = smoothstep(haze_bottom, haze_top, wy);
 	ALBEDO = mix(haze_color, top_color, k);
-	ALPHA = smoothstep(haze_bottom, haze_bottom + (haze_top - haze_bottom) * 0.7, wy);
+	ALPHA = smoothstep(haze_bottom + 40.0, haze_bottom + (haze_top - haze_bottom) * 0.7, wy);
 }

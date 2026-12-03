@@ -571,7 +571,7 @@ func _citadel() -> void:
 	sm.shader = CITADEL_SHADER
 	# Altura (mundo) de la bruma: la base se funde con el cielo.
 	sm.set_shader_parameter("haze_bottom", CITADEL_POS.y)
-	sm.set_shader_parameter("haze_color", Color(0.56, 0.34, 0.27))
+	sm.set_shader_parameter("haze_color", Color(0.16, 0.1, 0.13))
 	sm.set_shader_parameter("haze_top", CITADEL_POS.y + 230.0 * CITADEL_SCALE)
 	stone.material_override = sm
 	stone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
